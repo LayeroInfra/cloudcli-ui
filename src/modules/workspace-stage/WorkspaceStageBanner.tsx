@@ -35,18 +35,22 @@ export function WorkspaceStageBanner() {
 
   if (!onStage) return null;
 
-  const label = stage?.ref
-    ? `${stage.ref}${stage.sha ? ` @ ${stage.sha.slice(0, 8)}` : ''}`
-    : t('workspaceStage.unknownBuild', { defaultValue: 'branch build' });
+  const branch = stage?.ref || t('workspaceStage.unknownBuild', { defaultValue: 'branch build' });
+  const commit = stage?.ref && stage.sha ? ` @ ${stage.sha.slice(0, 8)}` : '';
 
-  // One line at any width: a long branch name is cut short, the way back stays whole.
+  // One line at any width: only the branch name is cut short; the commit,
+  // which tells two stages apart, and the way back stay whole.
   return (
     <div
       role="status"
       data-testid="workspace-stage-banner"
       className="pointer-events-auto fixed bottom-2 left-1/2 z-[1000] flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-full bg-amber-500 px-3 py-1 text-xs font-medium text-black shadow-lg"
     >
-      <span className="min-w-0 truncate" title={label}>{t('workspaceStage.label', { defaultValue: 'Stage' })}: {label}</span>
+      <span className="flex min-w-0 items-center" title={`${branch}${commit}`}>
+        <span className="shrink-0">{t('workspaceStage.label', { defaultValue: 'Stage' })}:&nbsp;</span>
+        <span className="min-w-0 truncate">{branch}</span>
+        <span className="shrink-0">{commit}</span>
+      </span>
       <a href="/__stage/off" className="shrink-0 underline underline-offset-2">
         {t('workspaceStage.exit', { defaultValue: 'Back to Workspace' })}
       </a>
