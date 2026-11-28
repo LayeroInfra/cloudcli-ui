@@ -12,7 +12,7 @@
 # CHECK_STEPS — test files need nothing: every server and client test runs.
 # shellcheck shell=bash
 
-CHECK_STEPS=(swift shell lint typecheck test-server test-client fake-agent build)
+CHECK_STEPS=(swift shell vm-scripts lint typecheck test-server test-client fake-agent build)
 # Steps that only a quick run uses: tests of what changed since WORKSPACE_CHECKS_BASE.
 CHECK_EXTRA_STEPS=(test-server-changed test-client-changed)
 CHECK_GITHUB_REPO="${WORKSPACE_GITHUB_REPO:-LayeroInfra/cloudcli-ui}"
@@ -40,6 +40,9 @@ step_shell() {
   done < <(git ls-files companion/bin infra ci)
   return "$bad"
 }
+
+# Python helpers the VM runs on data from elsewhere (workspace-deps-unpack): their safety tests.
+step_vm_scripts() { python3 -I -m unittest discover -s infra/vm/tests; }
 
 step_lint() { npm run --silent lint; }
 
@@ -128,6 +131,7 @@ quick_check_steps() {
   changed="$(changed_files)"
   grep -q '^companion/app/' <<< "$changed" && steps=(swift "${steps[@]}")
   grep -q '^ci/fake-claude/' <<< "$changed" && steps+=(fake-agent)
+  grep -q '^infra/vm/' <<< "$changed" && steps+=(vm-scripts)
   echo "${steps[@]}"
 }
 

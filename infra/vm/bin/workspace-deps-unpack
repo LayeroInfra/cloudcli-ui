@@ -1,107 +1,241 @@
 #!/usr/bin/env python3
 """Unpack a node_modules set from the Mac, sharing unchanged files with a base.
 
-    workspace-deps-unpack <set.tar.gz> <dest dir> [<base dir> ...]
+    workspace-deps-unpack <set.tar.gz> <new empty dest dir> [<base dir> ...]
 
 Used by workspace-deps install. A set is ~1.4 GiB (the Codex and Claude CLI
-binaries alone are ~700 MB) and the VM disk is small, so a file whose bytes are
-the same as the file at the same path in a base (the newest stored set, the
-hand-installed ~/src/cloudcli-ui) becomes a hard link to it instead of a copy:
-a new set costs only the packages that changed, mostly native builds.
+binaries alone are ~700 MB) and the VM disk is small, so a file whose bytes and
+mode are the same as the file at the same path in a base (the hand-installed
+~/src/cloudcli-ui, the newest stored set) becomes a hard link to it instead of
+a copy: a new set costs only what changed, mostly native builds.
+
+The archive comes from another machine, so nothing in it is trusted:
+
+- every write goes through file descriptors of directories this run created,
+  opened with O_NOFOLLOW — a symlink in the archive, or any other symlink, is
+  never followed while writing; a path whose parent is a symlink is refused;
+- names must be relative, without "..", empty or "." components or NUL;
+- every path may appear once: a second member for a path already written
+  (or an implicit parent turned into a file) is refused, never overwritten;
+- a hard link to a base file is made only when that file, symlinks resolved,
+  is inside its base;
+- symlink targets must be relative and stay inside the set;
+- only directories, regular files and symlinks are accepted;
+- mode bits are masked to rwx for user/group/other (no setuid, setgid, sticky).
 
 The archive is read as a stream, one member at a time; a file is written while
 it is compared with its base counterpart, and replaced by a link when they turn
-out equal — so the extra space at any moment is one file, never the whole set.
-Prints how much was linked and how much written.
+out equal — the extra space at any moment is one file. It stops before the
+disk drops under MIN_FREE. On any refusal it exits non-zero and the caller
+removes the partial set.
 """
+import errno
 import os
+import posixpath
 import stat
 import sys
 import tarfile
 
 CHUNK = 1 << 20
-# Stop before the disk fills: production (its SQLite database, the sessions)
-# shares this disk. workspace-deps install removes the partial set.
+# Production (its SQLite database, the sessions) shares this disk.
 MIN_FREE = 512 << 20
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
-def safe_join(root, name):
-    path = os.path.normpath(os.path.join(root, name))
-    if os.path.commonpath([root, path]) != root:
-        raise SystemExit(f"workspace-deps-unpack: refusing a path outside the set: {name}")
-    return path
+def refuse(message):
+    raise SystemExit(f"workspace-deps-unpack: refused: {message}")
 
 
-def same_as_base(path, base_path, mode):
-    """True when base_path is a regular file with path's bytes and mode."""
-    try:
-        info = os.lstat(base_path)
-    except OSError:
-        return False
-    if not stat.S_ISREG(info.st_mode) or info.st_size != os.path.getsize(path):
-        return False
-    if stat.S_IMODE(info.st_mode) != mode:
-        return False
-    with open(path, "rb") as ours, open(base_path, "rb") as theirs:
-        while True:
-            a, b = ours.read(CHUNK), theirs.read(CHUNK)
-            if a != b:
-                return False
-            if not a:
-                return True
+def clean_name(raw):
+    """The member's path as a list of components, or a refusal."""
+    if "\0" in raw:
+        refuse(f"NUL in a name: {raw!r}")
+    name = raw
+    while name.startswith("./"):
+        name = name[2:]
+    name = name.rstrip("/")
+    if name in ("", "."):
+        return []
+    if name.startswith("/"):
+        refuse(f"absolute path {raw!r}")
+    parts = name.split("/")
+    for part in parts:
+        if part in ("", ".", ".."):
+            refuse(f"path {raw!r} has an empty, '.' or '..' component")
+    return parts
+
+
+class SetWriter:
+    """Writes one set under a fresh directory, only through directory fds it opened."""
+
+    def __init__(self, dest, bases):
+        if os.path.lexists(dest) and os.listdir(dest):
+            refuse(f"{dest} is not empty")
+        os.makedirs(dest, exist_ok=True)
+        self.dest = os.path.realpath(dest)
+        self.root_fd = os.open(self.dest, DIR_FLAGS)
+        self.bases = [os.path.realpath(b) for b in bases if os.path.isdir(b)]
+        self.seen = {}  # path -> "dir" | "file" | "symlink", for everything this run made
+        self.declared_dirs = set()  # directories the archive names itself (once each)
+        self.linked = self.written = self.linked_files = self.written_files = 0
+
+    def parent_fd(self, parts):
+        """fd of the directory holding parts[-1], creating missing parents; never through a symlink."""
+        fd = os.dup(self.root_fd)
+        for depth, part in enumerate(parts[:-1]):
+            sub = "/".join(parts[: depth + 1])
+            kind = self.seen.get(sub)
+            if kind not in (None, "dir"):
+                os.close(fd)
+                refuse(f"{'/'.join(parts)!r} goes through {sub!r}, which is a {kind}")
+            if kind is None:
+                try:
+                    os.mkdir(part, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    os.close(fd)
+                    refuse(f"{sub!r} exists but was not made by this archive")
+                self.seen[sub] = "dir"
+            try:
+                child = os.open(part, DIR_FLAGS, dir_fd=fd)
+            except OSError as error:
+                os.close(fd)
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    refuse(f"{sub!r} is not a plain directory")
+                raise
+            os.close(fd)
+            fd = child
+        return fd
+
+    def claim(self, parts, kind):
+        path = "/".join(parts)
+        previous = self.seen.get(path)
+        if previous is not None and not (kind == "dir" and previous == "dir"):
+            refuse(f"{path!r} appears twice in the archive")
+        self.seen[path] = kind
+        return path
+
+    def add_dir(self, parts, mode):
+        path = "/".join(parts)
+        if path in self.declared_dirs:
+            refuse(f"{path!r} appears twice in the archive")
+        self.declared_dirs.add(path)
+        existed = self.seen.get(path) == "dir"
+        self.claim(parts, "dir")
+        fd = self.parent_fd(parts)
+        try:
+            if not existed:
+                try:
+                    os.mkdir(parts[-1], 0o700, dir_fd=fd)
+                except FileExistsError:
+                    refuse(f"{path!r} exists but was not made by this archive")
+            dfd = os.open(parts[-1], DIR_FLAGS, dir_fd=fd)
+            try:
+                os.fchmod(dfd, (mode & 0o777) | 0o700)
+            finally:
+                os.close(dfd)
+        finally:
+            os.close(fd)
+
+    def add_symlink(self, parts, target):
+        path = self.claim(parts, "symlink")
+        if not target or "\0" in target or target.startswith("/"):
+            refuse(f"symlink {path!r} -> {target!r}: only relative targets")
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+        if resolved == ".." or resolved.startswith("../") or resolved.startswith("/"):
+            refuse(f"symlink {path!r} -> {target!r} points outside the set")
+        fd = self.parent_fd(parts)
+        try:
+            os.symlink(target, parts[-1], dir_fd=fd)
+        except FileExistsError:
+            refuse(f"{path!r} exists but was not made by this archive")
+        finally:
+            os.close(fd)
+
+    def same_as_base(self, path, fd, size, mode):
+        """The base file with these bytes and mode at the same path, if any (bases are local, trusted trees)."""
+        for base in self.bases:
+            candidate = os.path.join(base, path)
+            # The path comes from the archive: a symlinked directory inside the
+            # base must not lead the hard link to a file outside it.
+            if not os.path.realpath(candidate).startswith(base + os.sep):
+                continue
+            try:
+                info = os.lstat(candidate)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_size != size or stat.S_IMODE(info.st_mode) != mode:
+                continue
+            if info.st_dev != os.fstat(self.root_fd).st_dev:
+                continue
+            os.lseek(fd, 0, os.SEEK_SET)
+            with open(candidate, "rb") as theirs:
+                equal = True
+                while True:
+                    a, b = os.read(fd, CHUNK), theirs.read(CHUNK)
+                    if a != b:
+                        equal = False
+                        break
+                    if not a:
+                        break
+            if equal:
+                return candidate
+        return None
+
+    def add_file(self, parts, source, size, mode, mtime):
+        path = self.claim(parts, "file")
+        fs = os.statvfs(self.dest)
+        if fs.f_bavail * fs.f_frsize - size < MIN_FREE:
+            raise SystemExit(f"workspace-deps-unpack: stopping, the disk would drop under {MIN_FREE >> 20} MiB free")
+        mode &= 0o777
+        dir_fd = self.parent_fd(parts)
+        try:
+            try:
+                fd = os.open(parts[-1], os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
+            except FileExistsError:
+                refuse(f"{path!r} exists but was not made by this archive")
+            try:
+                while True:
+                    chunk = source.read(CHUNK)
+                    if not chunk:
+                        break
+                    os.write(fd, chunk)
+                os.fchmod(fd, mode)
+                os.utime(fd, (mtime, mtime))
+                base = self.same_as_base(path, fd, size, mode)
+            finally:
+                os.close(fd)
+            if base:
+                os.unlink(parts[-1], dir_fd=dir_fd)
+                os.link(base, parts[-1], dst_dir_fd=dir_fd, follow_symlinks=False)
+                self.linked += size
+                self.linked_files += 1
+            else:
+                self.written += size
+                self.written_files += 1
+        finally:
+            os.close(dir_fd)
 
 
 def main():
     if len(sys.argv) < 3:
         raise SystemExit(__doc__.strip().splitlines()[2])
-    archive, dest = sys.argv[1], os.path.abspath(sys.argv[2])
-    bases = [os.path.abspath(b) for b in sys.argv[3:] if os.path.isdir(b)]
-    os.makedirs(dest, exist_ok=True)
-    linked = written = linked_files = written_files = 0
-    with tarfile.open(archive, "r|gz") as tar:
+    writer = SetWriter(sys.argv[2], sys.argv[3:])
+    with tarfile.open(sys.argv[1], "r|gz") as tar:
         for member in tar:
-            name = member.name
-            while name.startswith("./"):
-                name = name[2:]
-            if name in ("", "."):
+            parts = clean_name(member.name)
+            if not parts:
                 continue
-            path = safe_join(dest, name)
             if member.isdir():
-                os.makedirs(path, exist_ok=True)
-                os.chmod(path, (member.mode & 0o7777) | 0o700)
+                writer.add_dir(parts, member.mode)
             elif member.issym():
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                if os.path.lexists(path):
-                    os.unlink(path)
-                os.symlink(member.linkname, path)
-            elif member.isfile():
-                fs = os.statvfs(dest)
-                if fs.f_bavail * fs.f_frsize - member.size < MIN_FREE:
-                    raise SystemExit(f"workspace-deps-unpack: stopping, the disk would drop under {MIN_FREE >> 20} MiB free")
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                source = tar.extractfile(member)
-                with open(path, "wb") as out:
-                    while True:
-                        chunk = source.read(CHUNK)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                mode = member.mode & 0o7777
-                os.chmod(path, mode)
-                os.utime(path, (member.mtime, member.mtime))
-                rel = os.path.relpath(path, dest)
-                base = next((os.path.join(b, rel) for b in bases if same_as_base(path, os.path.join(b, rel), mode)), None)
-                if base:
-                    os.unlink(path)
-                    os.link(base, path)
-                    linked += member.size
-                    linked_files += 1
-                else:
-                    written += member.size
-                    written_files += 1
-            # Hard links, devices and the like do not occur in an npm tree; skip them.
+                writer.add_symlink(parts, member.linkname)
+            elif member.isreg():
+                writer.add_file(parts, tar.extractfile(member), member.size, member.mode, member.mtime)
+            else:
+                refuse(f"{member.name!r}: unsupported member type (only directories, files and symlinks)")
     mib = lambda n: f"{n / 1048576:.0f} MiB"
-    print(f"unpacked: {written_files} files written ({mib(written)}), {linked_files} shared with the base ({mib(linked)})")
+    print(f"unpacked: {writer.written_files} files written ({mib(writer.written)}), "
+          f"{writer.linked_files} shared with the base ({mib(writer.linked)})")
 
 
 if __name__ == "__main__":

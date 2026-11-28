@@ -88,8 +88,20 @@ cmd_install() {
     exit 4
   fi
   printf '%s\nnode %s\n%s\n' "$hash" "$(node --version)" "$(date -Iseconds)" > "$tmp/.complete"
-  rm -rf "$dir"
-  mv "$tmp" "$dir"
+  if [ -e "$dir" ]; then
+    # --replace: the new set and the old one trade places in one rename
+    # (renameat2 RENAME_EXCHANGE, same filesystem), so whoever reads the set —
+    # the release, the stage — finds the old one or the new one, never none.
+    # If the exchange fails, the old set stays and the new one is dropped.
+    if ! mv --exchange --no-copy -T "$tmp" "$dir"; then
+      echo "workspace-deps: could not swap in ${hash:0:16}; the stored set is unchanged" >&2
+      rm -rf "$tmp"
+      exit 3
+    fi
+    rm -rf "$tmp"   # the old set now
+  else
+    mv --no-copy -T "$tmp" "$dir"
+  fi
   echo "workspace-deps: installed ${hash:0:16} ($(du -sh "$dir" | cut -f1))"
   cmd_prune
 }
