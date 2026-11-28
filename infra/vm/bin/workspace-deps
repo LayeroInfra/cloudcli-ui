@@ -1,0 +1,110 @@
+#!/bin/bash
+# Production node_modules of CloudUI on this VM, one set per package-lock.json
+# (roadmap A7). The Mac builds a set in Docker (linux/amd64, the VM's Node) when
+# a deploy or a stage needs a lockfile the VM has none for, and hands it over
+# here; the release and the stage then link the set that matches their lock.
+#
+#   workspace-deps path-for <package-lock.json>  node_modules for that lock, or exit 1
+#   workspace-deps has <lock-sha256> [--stored]   exit 0 when the VM can serve that lock
+#                                                 (--stored: only a Docker-built set counts)
+#   workspace-deps install <lock-sha256> <tar.gz> unpack a set from the Mac, check it loads here
+#   workspace-deps prune                          drop sets nobody links, keeping the newest 3
+#
+# Sets live in ~/.local/share/cloudcli-deps/<first 16 of the lock's sha256>/
+# (node_modules, package-lock.json, .complete). The hand-installed
+# ~/src/cloudcli-ui/node_modules (WORKSPACE_DEPS_ROOT) still serves its own lock.
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
+
+STORE="${WORKSPACE_DEPS_STORE:-$HOME/.local/share/cloudcli-deps}"
+DEPS_ROOT="${WORKSPACE_DEPS_ROOT:-$HOME/src/cloudcli-ui}"
+RELEASES="${WORKSPACE_RELEASES_DIR:-$HOME/.local/share/cloudcli-releases}"
+STAGE_RELEASE="$HOME/.local/share/cloudcli-stage/release"
+# The modules whose native builds must load on this VM's Node and glibc.
+NATIVE_CHECK='const D=require("better-sqlite3");new D(":memory:").prepare("select 1").get();require("bcrypt").hashSync("x",4);require("node-pty");'
+
+lock_hash() { sha256sum "$1" | cut -d' ' -f1; }
+set_dir() { echo "$STORE/${1:0:16}"; }
+
+usage() { sed -n '7,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+valid_hash() { [[ "${1:-}" =~ ^[0-9a-f]{64}$ ]]; }
+
+# stored_set <sha256>: the Docker-built set for that lock, if installed.
+stored_set() {
+  local dir
+  dir="$(set_dir "$1")"
+  [ -f "$dir/.complete" ] && [ "$(head -n1 "$dir/.complete")" = "$1" ] && echo "$dir/node_modules"
+}
+
+# path_for_hash <sha256>: the node_modules serving that lock, if any. A stored
+# set wins: it is built reproducibly from the lock alone; the hand-installed
+# DEPS_ROOT serves a lock no set was built for yet.
+path_for_hash() {
+  local hash="$1"
+  stored_set "$hash" && return 0
+  if [ -f "$DEPS_ROOT/package-lock.json" ] && [ "$(lock_hash "$DEPS_ROOT/package-lock.json")" = "$hash" ] &&
+    [ -d "$DEPS_ROOT/node_modules" ]; then
+    echo "$DEPS_ROOT/node_modules"
+    return 0
+  fi
+  return 1
+}
+
+cmd_install() {
+  local hash="$1" tarball="$2" dir tmp
+  valid_hash "$hash" || usage
+  [ -f "$tarball" ] || { echo "workspace-deps: no $tarball" >&2; exit 2; }
+  if stored_set "$hash" >/dev/null; then
+    echo "workspace-deps: ${hash:0:16} already here"
+    rm -f "$tarball"
+    return 0
+  fi
+  dir="$(set_dir "$hash")"
+  tmp="$STORE/.incoming-${hash:0:16}-$$"
+  rm -rf "$tmp"
+  mkdir -p "$tmp"
+  tar -xzf "$tarball" -C "$tmp"
+  rm -f "$tarball"
+  [ -d "$tmp/node_modules" ] && [ -f "$tmp/package-lock.json" ] || { echo "workspace-deps: the set lacks node_modules or package-lock.json" >&2; rm -rf "$tmp"; exit 3; }
+  [ "$(lock_hash "$tmp/package-lock.json")" = "$hash" ] || { echo "workspace-deps: the set was built from another lockfile" >&2; rm -rf "$tmp"; exit 3; }
+  # Built elsewhere, so prove it here: the natives must load on this Node and glibc.
+  if ! (cd "$tmp" && node -e "$NATIVE_CHECK"); then
+    echo "workspace-deps: the native modules of ${hash:0:16} do not load on this VM; not installed" >&2
+    rm -rf "$tmp"
+    exit 4
+  fi
+  printf '%s\nnode %s\n%s\n' "$hash" "$(node --version)" "$(date -Iseconds)" > "$tmp/.complete"
+  rm -rf "$dir"
+  mv "$tmp" "$dir"
+  echo "workspace-deps: installed ${hash:0:16} ($(du -sh "$dir" | cut -f1))"
+  cmd_prune
+}
+
+cmd_prune() {
+  local used=() link dir keep=0
+  for link in "$RELEASES"/workspace-ui/node_modules "$RELEASES"/workspace-ui.prev/node_modules "$STAGE_RELEASE/node_modules"; do
+    [ -L "$link" ] && used+=("$(dirname "$(readlink -f "$link")")")
+  done
+  [ -d "$STORE" ] || return 0
+  # Newest first; the 3 newest and every set in use stay.
+  while IFS= read -r dir; do
+    keep=$((keep + 1))
+    local in_use=0 u
+    for u in ${used[@]+"${used[@]}"}; do [ "$u" = "$dir" ] && in_use=1; done
+    if [ "$in_use" = 1 ] || [ "$keep" -le 3 ]; then continue; fi
+    rm -rf "$dir"
+    echo "workspace-deps: pruned $(basename "$dir")"
+  done < <(find "$STORE" -mindepth 1 -maxdepth 1 -type d ! -name '.incoming-*' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
+  find "$STORE" -mindepth 1 -maxdepth 1 -type d -name '.incoming-*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+}
+
+mkdir -p "$STORE"
+case "${1:-}" in
+  path-for) [ -f "${2:-}" ] || usage; path_for_hash "$(lock_hash "$2")" ;;
+  has)
+    valid_hash "${2:-}" || usage
+    if [ "${3:-}" = --stored ]; then stored_set "$2" >/dev/null; else path_for_hash "$2" >/dev/null; fi ;;
+  install) [ $# -eq 3 ] || usage; exec 9>"$STORE/.lock"; flock -w 600 9; cmd_install "$2" "$3" ;;
+  prune) exec 9>"$STORE/.lock"; flock -w 600 9; cmd_prune ;;
+  *) usage ;;
+esac

@@ -77,9 +77,9 @@ OS-пользователь `layerodev`, общие проекты, сессии
    (`WORKSPACE_SESSION_ID`) — этот ход закончится перезапуском, `--wait` не
    нужен. `--force-busy` — перезапуск без ожидания, решение человека. Релиз
    старше A7 активность не сообщает: первую выкатку A7 — с `--force-busy`,
-   проверив список ходов в выводе триггера. Если изменился
-   `package-lock.json`, сначала обнови зависимости релиза (`~/src/cloudcli-ui`,
-   `npm ci`). Обходы для оператора: `WORKSPACE_DEPLOY_ALLOW_BRANCH=1`,
+   проверив список ходов в выводе триггера. Изменился `package-lock.json` —
+   Mac перед выкаткой сам собирает `node_modules` для VM в Docker (см. «Стенд»).
+   Обходы для оператора: `WORKSPACE_DEPLOY_ALLOW_BRANCH=1`,
    `WORKSPACE_DEPLOY_SKIP_CHECKS=1`.
 
 **Где видно правку.** В проде (Companion и `:9443` без стендовой cookie) — только
@@ -193,8 +193,19 @@ OS-пользователь `layerodev`, общие проекты, сессии
   там же `playwright/` — скриншоты и трассы упавших тестов. Агент открывает PNG
   сам (Read), без пересказа человека.
 - **На VM:** `workspace-stage status | down | reset | password`.
-- **Ограничение:** ветка с изменённым `package-lock.json` на стенд не встаёт
-  (стенд работает на `node_modules` релиза, как прод) — сначала зависимости.
+- **Зависимости по lockfile (A7):** стенд и релиз ссылаются на `node_modules`,
+  собранные под их собственный `package-lock.json`. Если на VM такого набора нет
+  (ветка поменяла зависимости), Mac сам собирает его в Docker под
+  `linux/amd64` (`ci/deps/Dockerfile`: Debian bookworm и та же версия Node, что
+  на VM, по SHA-256 из `infra/versions.env`; `npm ci --omit=dev
+  --ignore-scripts`, затем `npm rebuild`), проверяет загрузку нативных модулей
+  в контейнере, отправляет на VM, и `workspace-deps install` проверяет их ещё
+  раз уже на Node и glibc VM. Наборы — `~/.local/share/cloudcli-deps/<хэш>/`;
+  набор из хранилища главнее ручного `~/src/cloudcli-ui/node_modules`; лишние
+  (кроме трёх новых и используемых) удаляются сами. На Mac нужен Docker
+  (Docker Desktop, OrbStack или colima). `--rebuild-deps` у
+  `workspace-trigger-stage` (или `WORKSPACE_DEPS_REBUILD=1` с `--then-stage`)
+  собирает набор и при неизменном lockfile — стенд тогда работает на нём.
 
 ### Тесты для фаз
 
@@ -295,6 +306,5 @@ WORKSPACE_OWNER=<owner> workspace-trigger-make core image C=builder TAG=v123
   но не вживую (HMR).
 - Панель Builds знает только `checks|deploy`: прогоны `make` и `stage` показаны
   как «checks», различай по названию.
-- Стенд для ветки с новыми зависимостями: нужен свой `npm ci` для стенда.
 - Агент не видит панель Browser (скриншот, консоль, сеть, выбор элемента).
 - `$BROWSER` из сессии агента не открывает URL сам — только печатает.
