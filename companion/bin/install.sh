@@ -27,6 +27,10 @@ RUNTIME="$(unpack_runtime "$RUNTIME_SOURCE")"
 # An unpacked archive holds the SSH key and agent secret: never leave it behind.
 [ -d "$RUNTIME_SOURCE" ] || trap 'rm -rf "$RUNTIME"' EXIT
 require_runtime_files "$RUNTIME"
+if [ ! -s "$ROOT/app/signin/index.html" ]; then
+  echo "Layero Workspace: incomplete package (missing app/signin/index.html)" >&2
+  exit 1
+fi
 
 # The pinned Node the checks and deploys run with (infra/versions.env; packages carry a copy).
 VERSIONS="$ROOT/../infra/versions.env"
