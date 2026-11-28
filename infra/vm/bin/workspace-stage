@@ -86,6 +86,9 @@ cmd_up() {
   fi
   ref="$(sed -n 3p "$incoming/SHIPPED_FROM")"
   asset="$(sed -n 2p "$incoming/SHIPPED_FROM")"
+  local session_key
+  session_key="$(sed -n 4p "$incoming/SHIPPED_FROM")"
+  [[ -z "$session_key" || "$session_key" =~ ^[a-f0-9]{64}$ ]] || { log "invalid stage session key"; exit 3; }
 
   systemctl --user stop "$SERVICE" 2>/dev/null || true
   rm -rf "$RELEASE"
@@ -107,7 +110,7 @@ cmd_up() {
   fi
 
   # The unit reads branch and commit from here: /health shows them, the banner prints them.
-  printf 'WORKSPACE_STAGE_REF=%s\nWORKSPACE_STAGE_SHA=%s\n' "$ref" "$sha" > "$ENV_FILE"
+  printf 'WORKSPACE_STAGE_REF=%s\nWORKSPACE_STAGE_SHA=%s\nWORKSPACE_STAGE_SESSION_KEY=%s\n' "$ref" "$sha" "$session_key" > "$ENV_FILE"
 
   if [ "$seeded" = 0 ] && [ "$data" = prod-copy ]; then
     # Copied before the server starts, or it would create an empty database first.
