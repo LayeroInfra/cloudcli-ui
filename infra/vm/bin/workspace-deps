@@ -7,7 +7,9 @@
 #   workspace-deps path-for <package-lock.json>  node_modules for that lock, or exit 1
 #   workspace-deps has <lock-sha256> [--stored]   exit 0 when the VM can serve that lock
 #                                                 (--stored: only a Docker-built set counts)
-#   workspace-deps install <lock-sha256> <tar.gz> unpack a set from the Mac, check it loads here
+#   workspace-deps install <lock-sha256> <tar.gz> [--replace]
+#                                                 unpack a set from the Mac, check it loads here
+#                                                 (--replace: also when one is stored; it is the base)
 #   workspace-deps space <bytes>                  prune, then exit 0 when <bytes> + 1 GiB fit (else 5)
 #   workspace-deps prune                          drop sets nobody links, keeping the newest
 #
@@ -27,7 +29,7 @@ NATIVE_CHECK='const D=require("better-sqlite3");new D(":memory:").prepare("selec
 lock_hash() { sha256sum "$1" | cut -d' ' -f1; }
 set_dir() { echo "$STORE/${1:0:16}"; }
 
-usage() { sed -n '7,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 valid_hash() { [[ "${1:-}" =~ ^[0-9a-f]{64}$ ]]; }
 
 # stored_set <sha256>: the Docker-built set for that lock, if installed.
@@ -52,10 +54,10 @@ path_for_hash() {
 }
 
 cmd_install() {
-  local hash="$1" tarball="$2" dir tmp
+  local hash="$1" tarball="$2" replace="${3:-}" dir tmp
   valid_hash "$hash" || usage
   [ -f "$tarball" ] || { echo "workspace-deps: no $tarball" >&2; exit 2; }
-  if stored_set "$hash" >/dev/null; then
+  if [ "$replace" != --replace ] && stored_set "$hash" >/dev/null; then
     echo "workspace-deps: ${hash:0:16} already here"
     rm -f "$tarball"
     return 0
@@ -66,9 +68,11 @@ cmd_install() {
   mkdir -p "$tmp"
   # Unchanged files become hard links to the newest set or the hand-installed
   # tree: a new set costs only what changed (mostly native builds).
+  # The hand-installed tree first: it stays on the VM anyway, so a file shared
+  # with it costs nothing; then the newest set, for what only it has.
   local bases=()
-  newest="$(newest_set)" && bases+=("$newest")
   [ -d "$DEPS_ROOT/node_modules" ] && bases+=("$DEPS_ROOT")
+  newest="$(newest_set)" && bases+=("$newest")
   if ! "$(dirname "$0")/workspace-deps-unpack" "$tarball" "$tmp" ${bases[@]+"${bases[@]}"}; then
     echo "workspace-deps: unpacking ${hash:0:16} failed (disk full?); nothing installed" >&2
     rm -rf "$tmp" "$tarball"
@@ -134,7 +138,7 @@ case "${1:-}" in
   has)
     valid_hash "${2:-}" || usage
     if [ "${3:-}" = --stored ]; then stored_set "$2" >/dev/null; else path_for_hash "$2" >/dev/null; fi ;;
-  install) [ $# -eq 3 ] || usage; exec 9>"$STORE/.lock"; flock -w 600 9; cmd_install "$2" "$3" ;;
+  install) [ $# -eq 3 ] || [ $# -eq 4 ] || usage; exec 9>"$STORE/.lock"; flock -w 600 9; cmd_install "$2" "$3" "${4:-}" ;;
   space) [[ "${2:-}" =~ ^[0-9]+$ ]] || usage; exec 9>"$STORE/.lock"; flock -w 600 9; cmd_space "$2" ;;
   prune) exec 9>"$STORE/.lock"; flock -w 600 9; cmd_prune ;;
   *) usage ;;

@@ -5,8 +5,9 @@
 #   vm_deps_ensure <checkout dir>
 #
 # WORKSPACE_DEPS_REBUILD=1 builds a set even when the VM can already serve the
-# lock from its hand-installed node_modules — to try the Docker path, or to
-# move a lock onto a reproducible set (which the VM then prefers).
+# lock — to try the Docker path, to move a lock onto a reproducible set (which
+# the VM then prefers), or to replace a stored set (unpacked against itself, so
+# only what differs takes new space).
 #
 # The set is built as linux/amd64 (the VM is x86_64) from ci/deps/Dockerfile —
 # Debian bookworm with exactly the VM's Node (infra/versions.env, checked by
@@ -27,9 +28,10 @@ vm_deps_ssh() { ssh -F "$VM_DEPS_SSH_CONFIG" -o BatchMode=yes "$VM_DEPS_SSH_HOST
 vm_deps_ensure() {
   local checkout="$1" hash work image node_version node_sha tarball check
   hash="$(shasum -a 256 "$checkout/package-lock.json" | cut -d' ' -f1)"
-  local has_args="$hash"
-  [ "${WORKSPACE_DEPS_REBUILD:-0}" = 1 ] && has_args="$hash --stored"
-  if vm_deps_ssh "\$HOME/.local/bin/workspace-deps has $has_args"; then
+  local replace=""
+  if [ "${WORKSPACE_DEPS_REBUILD:-0}" = 1 ]; then
+    replace="--replace"
+  elif vm_deps_ssh "\$HOME/.local/bin/workspace-deps has $hash"; then
     echo "deps: the VM has node_modules for lock ${hash:0:16}"
     return 0
   fi
@@ -78,6 +80,6 @@ vm_deps_ensure() {
   fi
   rsync -a -e "ssh -F $VM_DEPS_SSH_CONFIG -o BatchMode=yes" "$tarball" \
     "$VM_DEPS_SSH_HOST:.local/share/cloudcli-deps/.upload-${hash:0:16}.tgz"
-  vm_deps_ssh "\$HOME/.local/bin/workspace-deps install $hash \$HOME/.local/share/cloudcli-deps/.upload-${hash:0:16}.tgz"
+  vm_deps_ssh "\$HOME/.local/bin/workspace-deps install $hash \$HOME/.local/share/cloudcli-deps/.upload-${hash:0:16}.tgz $replace"
   rm -rf "$work" "$tarball"
 }
