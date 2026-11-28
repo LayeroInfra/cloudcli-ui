@@ -33,5 +33,8 @@ describe('Workspace stage', () => {
     expect(getAuthTokenStorageKey()).toBe('workspace-stage-auth-token');
     await waitFor(() => expect(screen.getByTestId('workspace-stage-banner').textContent).toContain('feat/x @ 01234567'));
     expect(screen.getByRole('link').getAttribute('href')).toBe('/__stage/off');
+    // On a narrow screen only the branch name is cut; the commit stays readable.
+    expect(screen.getByText('feat/x').className).toContain('truncate');
+    expect(screen.getByText('@ 01234567', { exact: false }).className).toContain('shrink-0');
   });
 });
