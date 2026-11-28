@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var sessionReply: FileHandle?
   private var handoffData = Data()
   private var handoffFailed = false
+  private let updates = CompanionUpdates()
   private let sessionCache = SessionCache()
   private var pendingToken: String?
 
@@ -43,13 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Clear stale ready flag from a previous run.
     try? FileManager.default.removeItem(at: readyFile)
 
+    if let menu = NSApp.mainMenu?.items.first?.submenu { updates.install(in: menu, window: window) }
     window.title = "Layero Workspace"
     window.isReleasedWhenClosed = false
     window.center()
     showMessage("Открываем Layero Workspace…")
     revealWindow()
 
-    ensureShareInstalled()
+    guard ensureShareInstalled() else { return }
     startCompanion()
   }
 
@@ -214,13 +216,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     BrowserWindow.openStage(for: id)
   }
 
-  private func ensureShareInstalled() {
+  private func ensureShareInstalled() -> Bool {
     let fm = FileManager.default
     let source = Bundle.main.bundleURL
       .deletingLastPathComponent()
       .appendingPathComponent("cloudcli-companion")
     let installer = source.appendingPathComponent("bin/install.sh")
-    guard fm.isExecutableFile(atPath: installer.path) else { return }
+    guard fm.isExecutableFile(atPath: installer.path) else { return true }
 
     let sourceBinary = source.appendingPathComponent("app/Companion.app/Contents/MacOS/companion")
     let installedBinary = shareDir.appendingPathComponent("app/Companion.app/Contents/MacOS/companion")
@@ -228,13 +230,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard !fm.isExecutableFile(atPath: startScript.path)
       || !fm.contentsEqual(atPath: sourceBinary.path, andPath: installedBinary.path)
       || !fm.contentsEqual(atPath: installer.path, andPath: installedInstaller.path)
-    else { return }
+    else { return true }
 
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/bin/bash")
     proc.arguments = [installer.path]
-    proc.environment = ProcessInfo.processInfo.environment.merging(["SKIP_IDENTITY": "1"]) { _, n in n }
-    _ = runAndWait(proc)
+    var environment = ProcessInfo.processInfo.environment
+    environment["SKIP_IDENTITY"] = "1"
+    // Public update archives reuse the runtime already provisioned for this Mac.
+    if !fm.fileExists(atPath: source.appendingPathComponent("agent/agent.secret").path) {
+      guard fm.isExecutableFile(atPath: startScript.path) else {
+        showMessage("Сначала установите комплект подключения вашего Workspace.")
+        return false
+      }
+      environment["WORKSPACE_KEEP_AGENT"] = "1"
+      environment["WORKSPACE_RUNTIME_DIR"] = shareDir.path
+    }
+    proc.environment = environment
+    guard runAndWait(proc) else {
+      showMessage("Не удалось установить Companion. Проверьте комплект подключения.")
+      return false
+    }
+    return true
   }
 
   private func startCompanion(switching: Bool = false) {

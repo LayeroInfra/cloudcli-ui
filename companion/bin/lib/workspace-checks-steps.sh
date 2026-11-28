@@ -30,7 +30,14 @@ load_check_quarantine() {
   done < ci/checks-quarantine.txt
 }
 
-step_swift() { swiftc -typecheck companion/app/CompanionApp/*.swift; }
+step_swift() (
+  local tmp
+  swiftc -typecheck companion/app/CompanionApp/*.swift || return 1
+  tmp="$(mktemp -d)" || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  swiftc companion/app/CompanionApp/CompanionUpdates.swift companion/tests/updates/main.swift -o "$tmp/update-test" &&
+    "$tmp/update-test"
+)
 
 step_shell() {
   local f bad=0
