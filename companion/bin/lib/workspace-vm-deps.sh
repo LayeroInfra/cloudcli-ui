@@ -68,8 +68,11 @@ vm_deps_ensure() {
     echo 'deps: natives load in the container'"
 
   tarball="$VM_DEPS_CACHE/deps-${hash:0:16}.tgz"
-  # No macOS metadata: the VM's GNU tar would warn about every file.
-  COPYFILE_DISABLE=1 tar --no-xattrs -czf "$tarball" -C "$work" node_modules package-lock.json
+  # esbuild can install two names for one inode. Send regular file data
+  # for each name; the receiving VM deduplicates only verified files.
+  docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
+    -v "$work:/work:ro" "$image" \
+    tar --hard-dereference -czf - -C /work node_modules package-lock.json > "$tarball"
   echo "deps: $(du -h "$tarball" | cut -f1) → VM"
   # Room for the archive plus a 1 GiB margin, after pruning unused sets. The VM
   # unpacks file by file and links whatever is unchanged, so a new set costs
