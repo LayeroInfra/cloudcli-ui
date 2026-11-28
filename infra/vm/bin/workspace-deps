@@ -8,7 +8,8 @@
 #   workspace-deps has <lock-sha256> [--stored]   exit 0 when the VM can serve that lock
 #                                                 (--stored: only a Docker-built set counts)
 #   workspace-deps install <lock-sha256> <tar.gz> unpack a set from the Mac, check it loads here
-#   workspace-deps prune                          drop sets nobody links, keeping the newest 3
+#   workspace-deps space <bytes>                  prune, then exit 0 when <bytes> + 1 GiB fit (else 5)
+#   workspace-deps prune                          drop sets nobody links, keeping the newest
 #
 # Sets live in ~/.local/share/cloudcli-deps/<first 16 of the lock's sha256>/
 # (node_modules, package-lock.json, .complete). The hand-installed
@@ -26,7 +27,7 @@ NATIVE_CHECK='const D=require("better-sqlite3");new D(":memory:").prepare("selec
 lock_hash() { sha256sum "$1" | cut -d' ' -f1; }
 set_dir() { echo "$STORE/${1:0:16}"; }
 
-usage() { sed -n '7,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 valid_hash() { [[ "${1:-}" =~ ^[0-9a-f]{64}$ ]]; }
 
 # stored_set <sha256>: the Docker-built set for that lock, if installed.
@@ -63,7 +64,16 @@ cmd_install() {
   tmp="$STORE/.incoming-${hash:0:16}-$$"
   rm -rf "$tmp"
   mkdir -p "$tmp"
-  tar -xzf "$tarball" -C "$tmp"
+  # Unchanged files become hard links to the newest set or the hand-installed
+  # tree: a new set costs only what changed (mostly native builds).
+  local bases=()
+  newest="$(newest_set)" && bases+=("$newest")
+  [ -d "$DEPS_ROOT/node_modules" ] && bases+=("$DEPS_ROOT")
+  if ! "$(dirname "$0")/workspace-deps-unpack" "$tarball" "$tmp" ${bases[@]+"${bases[@]}"}; then
+    echo "workspace-deps: unpacking ${hash:0:16} failed (disk full?); nothing installed" >&2
+    rm -rf "$tmp" "$tarball"
+    exit 3
+  fi
   rm -f "$tarball"
   [ -d "$tmp/node_modules" ] && [ -f "$tmp/package-lock.json" ] || { echo "workspace-deps: the set lacks node_modules or package-lock.json" >&2; rm -rf "$tmp"; exit 3; }
   [ "$(lock_hash "$tmp/package-lock.json")" = "$hash" ] || { echo "workspace-deps: the set was built from another lockfile" >&2; rm -rf "$tmp"; exit 3; }
@@ -80,18 +90,38 @@ cmd_install() {
   cmd_prune
 }
 
+# newest_set: the newest complete stored set (a directory), if any.
+newest_set() {
+  local dir
+  dir="$(find "$STORE" -mindepth 2 -maxdepth 2 -name .complete -printf '%T@ %h\n' 2>/dev/null | sort -rn | head -n1 | cut -d' ' -f2-)"
+  [ -n "$dir" ] && echo "$dir"
+}
+
+# cmd_space <bytes>: after pruning, is there room for <bytes> more plus 1 GiB?
+cmd_space() {
+  local need="$1" avail
+  cmd_prune
+  avail="$(df --output=avail -B1 "$STORE" | tail -n1 | tr -d ' ')"
+  if [ "$avail" -lt $((need + 1073741824)) ]; then
+    echo "workspace-deps: not enough disk on the VM: $((avail / 1048576)) MiB free, need $((need / 1048576)) MiB + 1 GiB margin" >&2
+    echo "  sets kept: $(ls "$STORE" | grep -v '^\.' | tr '\n' ' ')(in use by the release, its previous copy or the stage, or the newest)" >&2
+    return 5
+  fi
+  echo "workspace-deps: $((avail / 1048576)) MiB free on the VM"
+}
+
 cmd_prune() {
   local used=() link dir keep=0
   for link in "$RELEASES"/workspace-ui/node_modules "$RELEASES"/workspace-ui.prev/node_modules "$STAGE_RELEASE/node_modules"; do
     [ -L "$link" ] && used+=("$(dirname "$(readlink -f "$link")")")
   done
   [ -d "$STORE" ] || return 0
-  # Newest first; the 3 newest and every set in use stay.
+  # Newest first; the newest and every set in use stay (a set is ~1.4 GiB).
   while IFS= read -r dir; do
     keep=$((keep + 1))
     local in_use=0 u
     for u in ${used[@]+"${used[@]}"}; do [ "$u" = "$dir" ] && in_use=1; done
-    if [ "$in_use" = 1 ] || [ "$keep" -le 3 ]; then continue; fi
+    if [ "$in_use" = 1 ] || [ "$keep" -le 1 ]; then continue; fi
     rm -rf "$dir"
     echo "workspace-deps: pruned $(basename "$dir")"
   done < <(find "$STORE" -mindepth 1 -maxdepth 1 -type d ! -name '.incoming-*' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
@@ -105,6 +135,7 @@ case "${1:-}" in
     valid_hash "${2:-}" || usage
     if [ "${3:-}" = --stored ]; then stored_set "$2" >/dev/null; else path_for_hash "$2" >/dev/null; fi ;;
   install) [ $# -eq 3 ] || usage; exec 9>"$STORE/.lock"; flock -w 600 9; cmd_install "$2" "$3" ;;
+  space) [[ "${2:-}" =~ ^[0-9]+$ ]] || usage; exec 9>"$STORE/.lock"; flock -w 600 9; cmd_space "$2" ;;
   prune) exec 9>"$STORE/.lock"; flock -w 600 9; cmd_prune ;;
   *) usage ;;
 esac

@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Unpack a node_modules set from the Mac, sharing unchanged files with a base.
+
+    workspace-deps-unpack <set.tar.gz> <dest dir> [<base dir> ...]
+
+Used by workspace-deps install. A set is ~1.4 GiB (the Codex and Claude CLI
+binaries alone are ~700 MB) and the VM disk is small, so a file whose bytes are
+the same as the file at the same path in a base (the newest stored set, the
+hand-installed ~/src/cloudcli-ui) becomes a hard link to it instead of a copy:
+a new set costs only the packages that changed, mostly native builds.
+
+The archive is read as a stream, one member at a time; a file is written while
+it is compared with its base counterpart, and replaced by a link when they turn
+out equal — so the extra space at any moment is one file, never the whole set.
+Prints how much was linked and how much written.
+"""
+import os
+import stat
+import sys
+import tarfile
+
+CHUNK = 1 << 20
+# Stop before the disk fills: production (its SQLite database, the sessions)
+# shares this disk. workspace-deps install removes the partial set.
+MIN_FREE = 512 << 20
+
+
+def safe_join(root, name):
+    path = os.path.normpath(os.path.join(root, name))
+    if os.path.commonpath([root, path]) != root:
+        raise SystemExit(f"workspace-deps-unpack: refusing a path outside the set: {name}")
+    return path
+
+
+def same_as_base(path, base_path, mode):
+    """True when base_path is a regular file with path's bytes and mode."""
+    try:
+        info = os.lstat(base_path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_size != os.path.getsize(path):
+        return False
+    if stat.S_IMODE(info.st_mode) != mode:
+        return False
+    with open(path, "rb") as ours, open(base_path, "rb") as theirs:
+        while True:
+            a, b = ours.read(CHUNK), theirs.read(CHUNK)
+            if a != b:
+                return False
+            if not a:
+                return True
+
+
+def main():
+    if len(sys.argv) < 3:
+        raise SystemExit(__doc__.strip().splitlines()[2])
+    archive, dest = sys.argv[1], os.path.abspath(sys.argv[2])
+    bases = [os.path.abspath(b) for b in sys.argv[3:] if os.path.isdir(b)]
+    os.makedirs(dest, exist_ok=True)
+    linked = written = linked_files = written_files = 0
+    with tarfile.open(archive, "r|gz") as tar:
+        for member in tar:
+            name = member.name
+            while name.startswith("./"):
+                name = name[2:]
+            if name in ("", "."):
+                continue
+            path = safe_join(dest, name)
+            if member.isdir():
+                os.makedirs(path, exist_ok=True)
+                os.chmod(path, (member.mode & 0o7777) | 0o700)
+            elif member.issym():
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                if os.path.lexists(path):
+                    os.unlink(path)
+                os.symlink(member.linkname, path)
+            elif member.isfile():
+                fs = os.statvfs(dest)
+                if fs.f_bavail * fs.f_frsize - member.size < MIN_FREE:
+                    raise SystemExit(f"workspace-deps-unpack: stopping, the disk would drop under {MIN_FREE >> 20} MiB free")
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                source = tar.extractfile(member)
+                with open(path, "wb") as out:
+                    while True:
+                        chunk = source.read(CHUNK)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                mode = member.mode & 0o7777
+                os.chmod(path, mode)
+                os.utime(path, (member.mtime, member.mtime))
+                rel = os.path.relpath(path, dest)
+                base = next((os.path.join(b, rel) for b in bases if same_as_base(path, os.path.join(b, rel), mode)), None)
+                if base:
+                    os.unlink(path)
+                    os.link(base, path)
+                    linked += member.size
+                    linked_files += 1
+                else:
+                    written += member.size
+                    written_files += 1
+            # Hard links, devices and the like do not occur in an npm tree; skip them.
+    mib = lambda n: f"{n / 1048576:.0f} MiB"
+    print(f"unpacked: {written_files} files written ({mib(written)}), {linked_files} shared with the base ({mib(linked)})")
+
+
+if __name__ == "__main__":
+    main()

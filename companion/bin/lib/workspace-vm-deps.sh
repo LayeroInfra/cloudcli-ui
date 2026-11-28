@@ -69,7 +69,13 @@ vm_deps_ensure() {
   # No macOS metadata: the VM's GNU tar would warn about every file.
   COPYFILE_DISABLE=1 tar --no-xattrs -czf "$tarball" -C "$work" node_modules package-lock.json
   echo "deps: $(du -h "$tarball" | cut -f1) → VM"
-  vm_deps_ssh "mkdir -p \$HOME/.local/share/cloudcli-deps"
+  # Room for the archive plus a 1 GiB margin, after pruning unused sets. The VM
+  # unpacks file by file and links whatever is unchanged, so a new set costs
+  # only what changed; it stops on its own before the disk gets low.
+  if ! vm_deps_ssh "\$HOME/.local/bin/workspace-deps space $(wc -c < "$tarball" | tr -d ' ')"; then
+    rm -rf "$work" "$tarball"
+    return 1
+  fi
   rsync -a -e "ssh -F $VM_DEPS_SSH_CONFIG -o BatchMode=yes" "$tarball" \
     "$VM_DEPS_SSH_HOST:.local/share/cloudcli-deps/.upload-${hash:0:16}.tgz"
   vm_deps_ssh "\$HOME/.local/bin/workspace-deps install $hash \$HOME/.local/share/cloudcli-deps/.upload-${hash:0:16}.tgz"
