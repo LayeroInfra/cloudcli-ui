@@ -61,7 +61,7 @@ step_test_server() {
     check_in_list "$f" ${CHECK_QUARANTINE[@]+"${CHECK_QUARANTINE[@]}"} || files+=("$f")
   done < <(git ls-files 'server/*.test.ts' 'server/*.test.js')
   echo "${#files[@]} server test files"
-  tsx --tsconfig server/tsconfig.json --test "${files[@]}"
+  tsx --tsconfig server/tsconfig.json --test --test-concurrency=2 "${files[@]}"
 }
 
 step_test_client() {
@@ -113,7 +113,7 @@ step_test_server_changed() {
   done
   echo "changed modules: ${modules[*]} — ${#files[@]} test files"
   [ "${#files[@]}" -gt 0 ] || return 0
-  tsx --tsconfig server/tsconfig.json --test "${files[@]}"
+  tsx --tsconfig server/tsconfig.json --test --test-concurrency=2 "${files[@]}"
 }
 
 # Client tests that import a changed file (vitest follows the import graph).
