@@ -7,6 +7,8 @@
 #   workspace-trigger-stage --reset               # start from fresh fixtures
 #   workspace-trigger-stage --reset --data prod-copy   # from a secret-free copy of production
 #   workspace-trigger-stage --wait                # wait for the build, stage and e2e; print the result
+#   workspace-trigger-stage --rebuild-deps        # build node_modules in Docker on the Mac even if the
+#                                                 # VM has them; the stage then runs on that set
 #   workspace-trigger-stage --shots "/,/session/x"  # screenshots of these pages (default "/"), for the agent:
 #                                                 # ~/.local/state/workspace-stage/shots/<sha>/shots/*.png
 #
@@ -20,6 +22,7 @@ RESET=0
 DATA=fixtures
 TITLE=""
 SHOTS="/"
+REBUILD=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref) REF="${2:-}"; shift 2 ;;
@@ -28,6 +31,7 @@ while [ $# -gt 0 ]; do
     --title) TITLE="${2:-}"; shift 2 ;;
     --wait) ARGS+=(--wait); shift ;;
     --shots) SHOTS="${2:-}"; shift 2 ;;
+    --rebuild-deps) REBUILD=1; shift ;;
     --owner) echo "workspace-trigger-stage: --owner запрещён; owner только из WORKSPACE_OWNER" >&2; exit 2 ;;
     *) echo "workspace-trigger-stage: unexpected argument $1" >&2; exit 2 ;;
   esac
@@ -40,4 +44,5 @@ if [ -n "$REF" ]; then ARGS+=(--ref "$REF"); fi
 exec "$HOME/.local/bin/workspace-trigger-build" --job stage --title "$TITLE" "${ARGS[@]}" \
   --var "WORKSPACE_STAGE_RESET=$RESET" \
   --var "WORKSPACE_STAGE_DATA=$DATA" \
-  --var "WORKSPACE_STAGE_SHOTS=$SHOTS"
+  --var "WORKSPACE_STAGE_SHOTS=$SHOTS" \
+  --var "WORKSPACE_DEPS_REBUILD=$REBUILD"

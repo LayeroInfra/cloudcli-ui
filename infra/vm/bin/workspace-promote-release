@@ -7,7 +7,7 @@
 #   workspace-promote-release <sha> [--quiet-wait <seconds>] [--force-busy] [--ignore-session <id>]
 #
 # One deploy at a time (flock), never an older commit over a newer one, the
-# installed node_modules must match the build's package-lock, and a release
+# release links node_modules built for its own package-lock, and a release
 # that fails its smoke test is rolled back to the previous one.
 #
 # Restarting the server cuts off every agent turn that is running and closes
@@ -21,7 +21,7 @@
 # it would otherwise wait for itself; that turn ends with the restart.
 #
 # Exit codes: 0 shipped (or already live), 2 usage, 3 refused (older commit,
-# dependency change, bad stage), 4 smoke failed and rolled back, 5 lock busy,
+# no node_modules for its lockfile, bad stage), 4 smoke failed and rolled back, 5 lock busy,
 # 7 refused: agents still mid-turn or activity unknown.
 set -euo pipefail
 
@@ -101,13 +101,17 @@ if [ -n "$CURRENT" ] && [ "${WORKSPACE_DEPLOY_ALLOW_OLDER:-0}" != 1 ]; then
   fi
 fi
 
-# The release runs on DEPS_ROOT's node_modules; a build made against another
-# lockfile would start with missing or mismatched packages.
-if [ -f "$INCOMING/package-lock.json" ] && [ "${WORKSPACE_DEPLOY_DEPS_OK:-0}" != 1 ] &&
-  ! cmp -s "$INCOMING/package-lock.json" "$DEPS_ROOT/package-lock.json"; then
-  log "refused $SHA: package-lock.json differs from $DEPS_ROOT (operator: npm ci there, then redeploy)"
-  stage_cleanup
-  exit 3
+# The release runs on node_modules built for its own package-lock.json:
+# DEPS_ROOT's when the lock matches, else the set workspace-deps keeps for it
+# (the Mac builds it in Docker before promoting, roadmap A7). Without one the
+# release would start with missing or mismatched packages.
+MODULES="$DEPS_ROOT/node_modules"
+if [ -f "$INCOMING/package-lock.json" ] && [ "${WORKSPACE_DEPLOY_DEPS_OK:-0}" != 1 ]; then
+  if ! MODULES="$(WORKSPACE_DEPS_ROOT="$DEPS_ROOT" "$HOME/.local/bin/workspace-deps" path-for "$INCOMING/package-lock.json")"; then
+    log "refused $SHA: no node_modules on the VM for its package-lock.json (the Mac builds them: workspace-run-deploy → vm_deps_ensure)"
+    stage_cleanup
+    exit 3
+  fi
 fi
 
 # Assemble the new release beside the live one: the build, plus what the
@@ -115,7 +119,7 @@ fi
 NEXT="$RELEASES/workspace-ui.next"
 rm -rf "$NEXT"
 mv "$INCOMING" "$NEXT"
-ln -sfn "$DEPS_ROOT/node_modules" "$NEXT/node_modules"
+ln -sfn "$MODULES" "$NEXT/node_modules"
 for keep in plugins public; do
   if [ ! -e "$NEXT/$keep" ] && [ -e "$LIVE/$keep" ]; then
     cp -a "$LIVE/$keep" "$NEXT/$keep"

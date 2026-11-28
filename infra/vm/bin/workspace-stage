@@ -17,7 +17,7 @@
 # Data lives in ~/.local/state/workspace-stage/home — the stage server's HOME,
 # so its ~/.cloudcli, ~/.claude and terminals never see production's.
 #
-# Exit codes: 0 ok, 2 usage, 3 refused (bad stage, dependency change), 4 not healthy.
+# Exit codes: 0 ok, 2 usage, 3 refused (bad stage, no node_modules for its lockfile), 4 not healthy.
 set -euo pipefail
 # workspace-run-stage calls this over a non-interactive SSH, whose PATH lacks
 # ~/.local/bin — where the pinned node (seeding) and the other helpers live.
@@ -76,10 +76,12 @@ cmd_up() {
   if [ ! -d "$incoming/dist" ] || [ ! -d "$incoming/dist-server" ] || [ "$(head -n1 "$incoming/SHIPPED_FROM" 2>/dev/null)" != "$sha" ]; then
     log "refused $sha: incomplete stage $incoming"; rm -rf "$incoming"; exit 3
   fi
-  # The stage runs on the release's node_modules (natives built for this VM), like production.
-  if ! cmp -s "$incoming/package-lock.json" "$DEPS_ROOT/package-lock.json"; then
-    log "refused $sha: package-lock.json differs from $DEPS_ROOT — a branch with new dependencies"
-    log "needs them installed first (operator: a separate npm ci for the stage is not set up yet)"
+  # node_modules built for the branch's own package-lock.json (natives for this
+  # VM): the release's when the lock is the same, else the set the Mac built
+  # in Docker before calling us (workspace-deps, roadmap A7).
+  local modules
+  if ! modules="$(WORKSPACE_DEPS_ROOT="$DEPS_ROOT" "$HOME/.local/bin/workspace-deps" path-for "$incoming/package-lock.json")"; then
+    log "refused $sha: no node_modules on the VM for its package-lock.json (the Mac builds them: workspace-run-stage → vm_deps_ensure)"
     rm -rf "$incoming"; exit 3
   fi
   ref="$(sed -n 3p "$incoming/SHIPPED_FROM")"
@@ -88,7 +90,7 @@ cmd_up() {
   systemctl --user stop "$SERVICE" 2>/dev/null || true
   rm -rf "$RELEASE"
   mv "$incoming" "$RELEASE"
-  ln -sfn "$DEPS_ROOT/node_modules" "$RELEASE/node_modules"
+  ln -sfn "$modules" "$RELEASE/node_modules"
   chmod +x "$RELEASE/ci/fake-claude/claude.mjs"
 
   [ "$reset" = 1 ] && wipe_data

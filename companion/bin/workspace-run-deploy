@@ -25,6 +25,8 @@ JOB_LIB="$(cd "$(dirname "$0")" && pwd)/lib/workspace-job-env.sh"
 source "$JOB_LIB"
 # shellcheck source=lib/workspace-checks-steps.sh
 source "$(dirname "$JOB_LIB")/workspace-checks-steps.sh"
+# shellcheck source=lib/workspace-vm-deps.sh
+source "$(dirname "$JOB_LIB")/workspace-vm-deps.sh"
 
 REF="${WORKSPACE_DEPLOY_REF:-origin/main}"
 SHIP="${WORKSPACE_SHIP_DIR:-$HOME/.cache/layero-workspace/ship}"
@@ -92,6 +94,9 @@ ssh_vm "mkdir -p $REMOTE_RELEASES/$STAGE"
 rsync -a --delete -e "ssh -F $SSH_CONFIG -o BatchMode=yes" \
   dist dist-server package.json package-lock.json SHIPPED_FROM \
   "$SSH_HOST:$REMOTE_RELEASES/$STAGE/"
+
+# node_modules for this lockfile on the VM: present, or built here in Docker (A7).
+vm_deps_ensure "$SHIP"
 
 echo "==> promote $SHA"
 status=0

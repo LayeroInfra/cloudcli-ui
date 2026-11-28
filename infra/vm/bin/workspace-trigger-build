@@ -152,7 +152,8 @@ if [ "$JOB" = checks ] || [ "$JOB" = stage ]; then
   if [ -n "$STEPS" ]; then ARGS+=(--var "WORKSPACE_CHECKS_STEPS=${STEPS}"); fi
   if [ "$THEN_STAGE" = 1 ]; then
     [ "$JOB" = checks ] && [ -z "$STEPS" ] || { echo "workspace-trigger-build: --then-stage needs a full checks run" >&2; exit 2; }
-    ARGS+=(--var "WORKSPACE_CHECKS_THEN_STAGE=1" --var "WORKSPACE_STAGE_SHOTS=${WORKSPACE_STAGE_SHOTS:-/}")
+    ARGS+=(--var "WORKSPACE_CHECKS_THEN_STAGE=1" --var "WORKSPACE_STAGE_SHOTS=${WORKSPACE_STAGE_SHOTS:-/}"
+      --var "WORKSPACE_DEPS_REBUILD=${WORKSPACE_DEPS_REBUILD:-0}")
   fi
   echo "$JOB: $REF @ ${SHA:0:12}" >&2
 elif [ -n "$REF" ] || [ -n "$STEPS" ] || [ "$QUICK" = 1 ]; then
