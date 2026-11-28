@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import WebKit
 
 /// A plain browser window inside Companion: external links, `window.open`
@@ -86,6 +87,50 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, NST
     browser.webView.load(URLRequest(url: url))
     browser.show()
     return browser
+  }
+
+  // Stage windows share only their own login for this app run. Neither the
+  // production auth script nor its cookies are present in this configuration.
+  private static let stageStore = WKWebsiteDataStore.nonPersistent()
+  private var expectedStageKey: String?
+  private static let stageOrigin = URL(string: "https://127.0.0.1:19443/")!
+
+  static func openStage(for session: String) {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = stageStore
+    let browser = BrowserWindow(configuration: config, frame: nil)
+    browser.expectedStageKey = SHA256.hash(data: Data(session.utf8)).map { String(format: "%02x", $0) }.joined()
+    browser.show()
+    let cookie = HTTPCookie(properties: [.name: "workspace_stage", .value: "1",
+      .domain: "127.0.0.1", .path: "/", .secure: "TRUE"])!
+    stageStore.httpCookieStore.setCookie(cookie) {
+      browser.webView.load(URLRequest(url: stageOrigin.appendingPathComponent("health"),
+        cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10))
+    }
+  }
+
+  func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+    guard let expected = expectedStageKey else { return }
+    expectedStageKey = nil
+    view.evaluateJavaScript("document.body.innerText") { [weak self] value, _ in
+      guard let self else { return }
+      if let text = value as? String, let data = text.data(using: .utf8),
+         let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+         let stage = body["stage"] as? [String: Any], stage["sessionKey"] as? String == expected {
+        view.load(URLRequest(url: Self.stageOrigin))
+      } else {
+        self.showStageMessage("Для этой сессии нет запущенного стенда. После сборки стенда из этой сессии откройте его снова.")
+      }
+    }
+  }
+
+  private func showStageMessage(_ text: String) {
+    expectedStageKey = nil
+    webView.loadHTMLString("<meta charset=utf-8><p style='font:16px system-ui;padding:24px'>\(text)</p>", baseURL: nil)
+  }
+
+  func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if expectedStageKey != nil { showStageMessage("Не удалось подключиться к стенду. Проверьте соединение Workspace.") }
   }
 
   /// A window for WebKit to load a popup into (see WebPageHost.createWebViewWith).

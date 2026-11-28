@@ -9,6 +9,9 @@ test('health names the staged branch', async ({ request }) => {
   const health = await (await request.get('/health')).json();
   expect(health.status).toBe('ok');
   expect(health.stage?.sha).toMatch(/^[0-9a-f]{40}$/);
+  if (process.env.WORKSPACE_STAGE_SESSION_KEY) {
+    expect(health.stage.sessionKey).toBe(process.env.WORKSPACE_STAGE_SESSION_KEY);
+  }
 });
 
 test('sign in, open a project, chat with the fake agent', async ({ page }) => {

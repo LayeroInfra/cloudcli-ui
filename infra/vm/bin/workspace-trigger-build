@@ -135,6 +135,11 @@ if [ "$JOB" = checks ] || [ "$JOB" = stage ]; then
       echo "⚠️  $CHECKOUT has uncommitted edits — the Mac runs only commit ${SHA:0:12}" >&2
     fi
   fi
+  # Only expose a routing label to the stage, never the chat id itself.
+  if { [ "$JOB" = stage ] || [ "$THEN_STAGE" = 1 ]; } && [ -n "${WORKSPACE_SESSION_ID:-}" ]; then
+    session_key="$(printf %s "$WORKSPACE_SESSION_ID" | sha256sum | cut -d' ' -f1)"
+    ARGS+=(--var "WORKSPACE_STAGE_SESSION_KEY=$session_key")
+  fi
   PREFIX=WORKSPACE_CHECKS
   [ "$JOB" = stage ] && PREFIX=WORKSPACE_STAGE
   ARGS+=(--var "${PREFIX}_REF=${REF}" --var "${PREFIX}_SHA=${SHA}")

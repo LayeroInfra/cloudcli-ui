@@ -685,6 +685,7 @@ export function handleShellConnection(
             // `$BROWSER`/`xdg-open` print OPEN_URL for the client to open.
             ...workspaceBrowserEnv(ptyEnv),
             ...identityEnv,
+            WORKSPACE_SESSION_ID: sessionId ?? '',
             TERM: 'xterm-256color',
             COLORTERM: 'truecolor',
             FORCE_COLOR: '3',

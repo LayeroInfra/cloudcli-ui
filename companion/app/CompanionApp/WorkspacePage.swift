@@ -44,6 +44,14 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     dragRegions.webView = webView
   }
 
+  var currentSessionID: String? {
+    guard let current = webView.url, current.scheme == url.scheme,
+          current.host == url.host, current.port == url.port else { return nil }
+    let parts = current.pathComponents
+    guard parts.count == 3, parts[1] == "session", !parts[2].isEmpty else { return nil }
+    return parts[2]
+  }
+
   func load() {
     webView.load(URLRequest(url: url, timeoutInterval: 35))
   }

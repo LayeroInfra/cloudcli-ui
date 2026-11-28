@@ -190,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       window.dragRegions = page.dragRegions
       window.mergeTitleBarWithWorkspace()
+      window.showStageButton(target: self, action: #selector(openCurrentStage))
       let available = window.screen?.visibleFrame.size ?? NSSize(width: 1120, height: 760)
       window.setContentSize(NSSize(width: min(1120, available.width), height: min(760, available.height - 30)))
       window.center()
@@ -201,6 +202,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       workspacePage = nil
       showMessage("Пространство не открылось. Проверьте подключение и запустите Layero Workspace снова.")
     }
+  }
+
+  @objc private func openCurrentStage() {
+    guard let page = workspacePage, let id = page.currentSessionID else {
+      let alert = NSAlert()
+      alert.messageText = "Выберите сессию Workspace"
+      alert.beginSheetModal(for: window)
+      return
+    }
+    BrowserWindow.openStage(for: id)
   }
 
   private func ensureShareInstalled() {

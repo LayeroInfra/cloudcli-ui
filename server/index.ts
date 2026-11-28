@@ -213,7 +213,7 @@ const parsePublicBody = createBodyParsers('1mb');
 // On the Workspace stage (infra/vm/bin/workspace-stage) the unit sets these, so
 // the stage banner can say which branch build is running.
 const WORKSPACE_STAGE = process.env.WORKSPACE_STAGE_REF
-    ? { ref: process.env.WORKSPACE_STAGE_REF, sha: process.env.WORKSPACE_STAGE_SHA || '' }
+    ? { ref: process.env.WORKSPACE_STAGE_REF, sha: process.env.WORKSPACE_STAGE_SHA || '', sessionKey: process.env.WORKSPACE_STAGE_SESSION_KEY || undefined }
     : undefined;
 
 app.get('/health', (req, res) => {

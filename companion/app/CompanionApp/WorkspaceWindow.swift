@@ -12,7 +12,26 @@ final class WorkspaceWindow: NSWindow {
     contentMinSize.width = 800
   }
 
+  private var stageAccessory: NSTitlebarAccessoryViewController?
+
+  func showStageButton(target: AnyObject, action: Selector) {
+    guard stageAccessory == nil else { return }
+    let accessory = NSTitlebarAccessoryViewController()
+    let button = NSButton(title: "Стенд сессии", target: target, action: action)
+    button.bezelStyle = .inline
+    button.toolTip = "Открыть стенд текущей сессии в отдельном окне"
+    button.sizeToFit()
+    accessory.view = button
+    accessory.layoutAttribute = .right
+    addTitlebarAccessoryViewController(accessory)
+    stageAccessory = accessory
+  }
+
   func restoreSignInTitleBar() {
+    if let accessory = stageAccessory {
+      accessory.removeFromParent()
+      stageAccessory = nil
+    }
     dragRegions = nil
     contentMinSize.width = 0
     styleMask.remove(.fullSizeContentView)
