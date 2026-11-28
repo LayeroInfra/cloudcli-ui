@@ -10,9 +10,10 @@
 #
 # The set is built as linux/amd64 (the VM is x86_64) from ci/deps/Dockerfile —
 # Debian bookworm with exactly the VM's Node (infra/versions.env, checked by
-# SHA-256) — with `npm ci --omit=dev --ignore-scripts` and then `npm rebuild`,
-# which builds the native modules of the dependencies without running the
-# root package's prepare (husky, a dev tool). The natives are loaded once in
+# SHA-256) — with `npm ci --omit=dev` on a copy of package.json without the
+# root package's own scripts (they need repo files and dev tools; npm rebuild
+# would still run them — stage run #71). The dependencies' install scripts,
+# which build the native modules, run as usual. The natives are loaded once in
 # the container and once more on the VM (workspace-deps install) before the
 # set counts. Needs Docker on this Mac (Docker Desktop, OrbStack or colima).
 # shellcheck shell=bash
@@ -55,8 +56,12 @@ vm_deps_ensure() {
   # As this user, so the files stay removable here (colima would leave root's).
   docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$work:/work" -w /work "$image" bash -ec "
-    npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-    npm rebuild --foreground-scripts
+    # The root package's own scripts (postinstall: scripts/fix-node-pty.js,
+    # a macOS fix; prepare: husky, a dev tool) need files that are not here;
+    # the copy drops them. The lockfile does not record them, so it stays the
+    # same lock. The dependencies' install scripts (native builds) still run.
+    npm pkg delete scripts
+    npm ci --omit=dev --no-audit --no-fund --foreground-scripts
     node -e '$check'
     echo 'deps: natives load in the container'"
 

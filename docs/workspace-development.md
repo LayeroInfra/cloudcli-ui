@@ -197,8 +197,10 @@ OS-пользователь `layerodev`, общие проекты, сессии
   собранные под их собственный `package-lock.json`. Если на VM такого набора нет
   (ветка поменяла зависимости), Mac сам собирает его в Docker под
   `linux/amd64` (`ci/deps/Dockerfile`: Debian bookworm и та же версия Node, что
-  на VM, по SHA-256 из `infra/versions.env`; `npm ci --omit=dev
-  --ignore-scripts`, затем `npm rebuild`), проверяет загрузку нативных модулей
+  на VM, по SHA-256 из `infra/versions.env`; `npm ci --omit=dev` по
+  копии `package.json` без скриптов корневого пакета — им нужны файлы репозитория
+  и dev-инструменты; скрипты установки зависимостей, то есть нативные сборки,
+  работают), проверяет загрузку нативных модулей
   в контейнере, отправляет на VM, и `workspace-deps install` проверяет их ещё
   раз уже на Node и glibc VM. Наборы — `~/.local/share/cloudcli-deps/<хэш>/`;
   набор из хранилища главнее ручного `~/src/cloudcli-ui/node_modules`; лишние
