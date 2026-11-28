@@ -119,6 +119,34 @@ class UnpackTest(unittest.TestCase):
         self.assertEqual(same.st_ino, os.lstat(os.path.join(base, "node_modules/pkg/same.js")).st_ino)
         self.assertIn("1 files written", result.stdout)
 
+    def test_a_base_with_stricter_group_and_other_bits_is_still_shared(self):
+        base = os.path.join(self.root, "base")
+        os.makedirs(os.path.join(base, "node_modules/pkg"))
+        for name, mode in (("lib.js", 0o600), ("cli", 0o700)):
+            with open(os.path.join(base, "node_modules/pkg", name), "wb") as handle:
+                handle.write(name.encode())
+            os.chmod(os.path.join(base, "node_modules/pkg", name), mode)
+        def build(tar):
+            add_file(tar, "node_modules/pkg/lib.js", b"lib.js", 0o644)
+            add_file(tar, "node_modules/pkg/cli", b"cli", 0o755)
+            add_file(tar, "node_modules/pkg/run", b"run", 0o644)
+        result = self.unpack(build, base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 shared with the base", result.stdout)
+        cli = os.lstat(os.path.join(self.dest, "node_modules/pkg/cli"))
+        self.assertEqual(cli.st_ino, os.lstat(os.path.join(base, "node_modules/pkg/cli")).st_ino)
+        self.assertTrue(cli.st_mode & stat.S_IXUSR, "the owner can still run it")
+
+    def test_a_base_with_other_owner_bits_is_not_shared(self):
+        base = os.path.join(self.root, "base")
+        os.makedirs(os.path.join(base, "node_modules/pkg"))
+        with open(os.path.join(base, "node_modules/pkg/cli"), "wb") as handle:
+            handle.write(b"cli")
+        os.chmod(os.path.join(base, "node_modules/pkg/cli"), 0o644)
+        result = self.unpack(lambda tar: add_file(tar, "node_modules/pkg/cli", b"cli", 0o755), base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 files written", result.stdout)
+
     def test_a_base_symlink_out_of_the_base_is_never_linked(self):
         base = os.path.join(self.root, "base")
         os.makedirs(os.path.join(base, "node_modules"))

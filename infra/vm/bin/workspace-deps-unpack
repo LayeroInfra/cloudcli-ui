@@ -5,7 +5,7 @@
 
 Used by workspace-deps install. A set is ~1.4 GiB (the Codex and Claude CLI
 binaries alone are ~700 MB) and the VM disk is small, so a file whose bytes and
-mode are the same as the file at the same path in a base (the hand-installed
+owner permission bits are the same as the file at the same path in a base (the hand-installed
 ~/src/cloudcli-ui, the newest stored set) becomes a hard link to it instead of
 a copy: a new set costs only what changed, mostly native builds.
 
@@ -163,7 +163,10 @@ class SetWriter:
                 info = os.lstat(candidate)
             except OSError:
                 continue
-            if not stat.S_ISREG(info.st_mode) or info.st_size != size or stat.S_IMODE(info.st_mode) != mode:
+            # Owner bits only: one user runs everything here, and the hand-installed
+            # tree was installed under umask 077 (600/700 against the set's 644/755).
+            # The link takes the base's mode, which grants the owner the same.
+            if not stat.S_ISREG(info.st_mode) or info.st_size != size or (info.st_mode & 0o700) != (mode & 0o700):
                 continue
             if info.st_dev != os.fstat(self.root_fd).st_dev:
                 continue
