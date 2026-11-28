@@ -137,6 +137,19 @@ class UnpackTest(unittest.TestCase):
         self.assertEqual(cli.st_ino, os.lstat(os.path.join(base, "node_modules/pkg/cli")).st_ino)
         self.assertTrue(cli.st_mode & stat.S_IXUSR, "the owner can still run it")
 
+    def test_a_more_permissive_base_is_not_shared(self):
+        base = os.path.join(self.root, "base")
+        os.makedirs(base)
+        path = os.path.join(base, "private")
+        with open(path, "wb") as handle:
+            handle.write(b"x")
+        os.chmod(path, 0o644)
+        result = self.unpack(lambda tar: add_file(tar, "private", b"x", 0o600), base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        made = os.stat(os.path.join(self.dest, "private"))
+        self.assertEqual(stat.S_IMODE(made.st_mode), 0o600)
+        self.assertNotEqual(made.st_ino, os.stat(path).st_ino)
+
     def test_a_base_with_other_owner_bits_is_not_shared(self):
         base = os.path.join(self.root, "base")
         os.makedirs(os.path.join(base, "node_modules/pkg"))
