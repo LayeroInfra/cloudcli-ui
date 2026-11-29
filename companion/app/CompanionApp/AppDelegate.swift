@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInPage = nil
         showMessage("Подключаемся к пространству…")
         pendingToken = token
-        let page = WorkspacePage(token: token) { [weak self] loaded in
+        let page = WorkspacePage(token: token, identity: currentIdentity()) { [weak self] loaded in
           self?.completeHandoff(loaded)
         }
         page.dragRegions.onSwitchWorkspace = { [weak self] in self?.switchWorkspace(nil) }

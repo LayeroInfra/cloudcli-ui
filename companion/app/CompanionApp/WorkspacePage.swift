@@ -9,8 +9,12 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
   private let url = URL(string: "https://127.0.0.1:19443/")!
   private var completion: ((Bool) -> Void)?
 
-  init(token: String, completion: @escaping (Bool) -> Void) {
+  private let routeKey: String?
+  private var routeObservation: NSKeyValueObservation?
+
+  init(token: String, identity: WorkspaceIdentity?, completion: @escaping (Bool) -> Void) {
     self.completion = completion
+    routeKey = identity.map { "workspace.last-session.\($0.workspaceHost)/\($0.owner)" }
     preview = WorkspacePreview(origin: url)
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -42,6 +46,10 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     webView.navigationDelegate = self
     webView.uiDelegate = WebPageHost.shared
     dragRegions.webView = webView
+    routeObservation = webView.observe(\.url, options: [.new]) { [weak self] _, _ in
+      guard let self, let key = self.routeKey, let id = self.currentSessionID else { return }
+      UserDefaults.standard.set(id, forKey: key)
+    }
   }
 
   var currentSessionID: String? {
@@ -53,7 +61,12 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
   }
 
   func load() {
-    webView.load(URLRequest(url: url, timeoutInterval: 35))
+    var destination = url
+    if let key = routeKey, let id = UserDefaults.standard.string(forKey: key),
+       id.range(of: #"^[A-Za-z0-9_-]{1,160}$"#, options: .regularExpression) != nil {
+      destination = url.appendingPathComponent("session").appendingPathComponent(id)
+    }
+    webView.load(URLRequest(url: destination, timeoutInterval: 35))
   }
 
   func webView(
