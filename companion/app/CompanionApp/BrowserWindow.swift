@@ -132,7 +132,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, NST
             view.callAsyncJavaScript("""
               if (location.origin !== 'https://127.0.0.1:19443' || location.pathname !== '/health' ||
                   JSON.parse(document.body.innerText).stage.sessionKey !== key) return false;
-              localStorage.setItem('auth-token', token);
+              localStorage.setItem('workspace-stage-auth-token', token);
               return true;
               """, arguments: ["token": grant.token, "key": expected], in: nil, in: .defaultClient) { result in
               if case .success(let ok) = result, ok as? Bool == true {
