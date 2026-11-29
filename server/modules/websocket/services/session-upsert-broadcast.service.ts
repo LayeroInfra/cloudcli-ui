@@ -32,7 +32,9 @@ async function buildSessionUpsertedEvent(
   }
 
   const projectPath = row.project_path;
-  const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
+  // The session's own project: with two projects over one directory the path
+  // would name the wrong one, and the client files the session by projectId.
+  const project = projectsDb.getProjectForSession(row);
   const displayName = project?.custom_project_name?.trim()
     ? project.custom_project_name
     : await generateDisplayName(path.basename(projectPath ?? '') || (projectPath ?? ''), projectPath);

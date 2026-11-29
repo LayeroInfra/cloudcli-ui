@@ -465,8 +465,11 @@ export const api = {
         `/api/providers/sessions/${encodeURIComponent(sessionId)}/side-questions/${encodeURIComponent(sideQuestionId)}`,
       ),
 
+    // projectId names the project the chat is started in: several projects
+    // can share one directory, so the path alone does not identify it.
     createSession: (payload: {
       provider: string;
+      projectId?: string;
       projectPath: string;
       initialMessage?: unknown;
     }) => post('/api/providers/sessions', payload),

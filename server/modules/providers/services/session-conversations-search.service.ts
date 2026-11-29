@@ -148,9 +148,30 @@ function getSessionKey(session: Pick<SessionRepositoryRow, 'provider' | 'session
   return `${session.provider}:${session.session_id}`;
 }
 
-function makeProjectKey(projectPath: string | null): string {
-  const normalized = typeof projectPath === 'string' ? projectPath.trim() : '';
-  return normalized.length > 0 ? normalized : UNKNOWN_PROJECT_KEY;
+type ProjectLookupCache = Map<string, ReturnType<typeof projectsDb.getProjectForSession>>;
+
+/**
+ * Groups by the session's project, not its directory: two projects over one
+ * directory are two buckets. Rows without a project id (none after the
+ * project-id migration, but the column is nullable) fall back to the path.
+ */
+function makeProjectKey(session: { project_id: string | null; project_path: string | null }): string {
+  if (session.project_id) {
+    return `project:${session.project_id}`;
+  }
+  const normalized = typeof session.project_path === 'string' ? session.project_path.trim() : '';
+  return normalized.length > 0 ? `path:${normalized}` : UNKNOWN_PROJECT_KEY;
+}
+
+function lookupSessionProject(
+  session: { project_id: string | null; project_path: string | null },
+  cache: ProjectLookupCache,
+): ReturnType<typeof projectsDb.getProjectForSession> {
+  const key = makeProjectKey(session);
+  if (!cache.has(key)) {
+    cache.set(key, key === UNKNOWN_PROJECT_KEY ? null : projectsDb.getProjectForSession(session));
+  }
+  return cache.get(key) ?? null;
 }
 
 function toSummaryText(customName: string | null, fallback: string | null | undefined, emptyLabel: string): string {
@@ -178,7 +199,7 @@ function findSessionTitleResults(
   limit: number,
 ): SessionTitleSearchResult[] {
   const normalizedQuery = query.toLocaleLowerCase().replace(/\s+/g, ' ');
-  const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
+  const projectCache: ProjectLookupCache = new Map();
 
   return sessions
     .flatMap((session) => {
@@ -192,15 +213,7 @@ function findSessionTitleResults(
       const projectPath = typeof session.project_path === 'string' && session.project_path.trim()
         ? session.project_path.trim()
         : null;
-      const projectKey = projectPath ?? UNKNOWN_PROJECT_KEY;
-      if (!projectCache.has(projectKey)) {
-        projectCache.set(
-          projectKey,
-          projectPath ? projectsDb.getProjectPath(projectPath) : null,
-        );
-      }
-
-      const project = projectCache.get(projectKey) ?? null;
+      const project = lookupSessionProject(session, projectCache);
       if (project?.isArchived) {
         return [];
       }
@@ -525,7 +538,7 @@ function extractCodexText(content: unknown): string {
 
 function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSessionRow[] {
   const normalizedRows: SearchableSessionRow[] = [];
-  const projectArchiveStateByPath = new Map<string, boolean>();
+  const projectCache: ProjectLookupCache = new Map();
 
   for (const row of rows) {
     const provider = row.provider as SearchableProvider;
@@ -549,19 +562,11 @@ function normalizeSearchableSessions(rows: SessionRepositoryRow[]): SearchableSe
      * Global conversation search should follow the visible workspace model,
      * which means excluding any session whose owning project is archived.
      *
-     * Cache the archive lookup per normalized project path so one search pass
-     * does not re-query the same project row for every session in that folder.
+     * Cache the lookup per project so one search pass does not re-query the
+     * same project row for every session in it.
      */
-    const normalizedProjectPath = typeof row.project_path === 'string' ? row.project_path.trim() : '';
-    if (normalizedProjectPath) {
-      if (!projectArchiveStateByPath.has(normalizedProjectPath)) {
-        const projectRow = projectsDb.getProjectPath(normalizedProjectPath);
-        projectArchiveStateByPath.set(normalizedProjectPath, Boolean(projectRow?.isArchived));
-      }
-
-      if (projectArchiveStateByPath.get(normalizedProjectPath) === true) {
-        continue;
-      }
+    if (lookupSessionProject(row, projectCache)?.isArchived) {
+      continue;
     }
 
     normalizedRows.push({
@@ -579,7 +584,7 @@ function buildProjectBuckets(searchableSessions: SearchableSessionRow[]): Projec
   const projectMetadataCache = new Map<string, { projectId: string | null; projectDisplayName: string }>();
 
   for (const session of searchableSessions) {
-    const key = makeProjectKey(session.project_path);
+    const key = makeProjectKey(session);
     if (!projectBuckets.has(key)) {
       if (!projectMetadataCache.has(key)) {
         if (key === UNKNOWN_PROJECT_KEY) {
@@ -588,11 +593,12 @@ function buildProjectBuckets(searchableSessions: SearchableSessionRow[]): Projec
             projectDisplayName: 'Unknown Project',
           });
         } else {
-          const projectRow = projectsDb.getProjectPath(key);
+          const projectRow = projectsDb.getProjectForSession(session);
+          const projectPath = session.project_path?.trim() || '';
           const customProjectName = typeof projectRow?.custom_project_name === 'string'
             ? projectRow.custom_project_name.trim()
             : '';
-          const displayName = customProjectName || path.basename(key) || key;
+          const displayName = customProjectName || path.basename(projectPath) || projectPath;
 
           projectMetadataCache.set(key, {
             projectId: projectRow?.project_id ?? null,
@@ -605,7 +611,7 @@ function buildProjectBuckets(searchableSessions: SearchableSessionRow[]): Projec
       projectBuckets.set(key, {
         key,
         projectId: metadata.projectId,
-        projectName: key,
+        projectName: session.project_path?.trim() || key,
         projectDisplayName: metadata.projectDisplayName,
         sessions: [],
       });

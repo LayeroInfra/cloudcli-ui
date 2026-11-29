@@ -39,10 +39,11 @@ async function unlinkJsonlIfExists(filePath: string): Promise<void> {
 }
 
 /**
- * Loads all session rows for the project path and removes each distinct `jsonl_path` file on disk.
+ * Loads all session rows of the project and removes each distinct `jsonl_path` file on disk.
+ * Only the project's own sessions: another project over the same directory keeps its chats.
  */
-export async function deleteSessionJsonlFilesForProjectPath(projectPath: string): Promise<void> {
-  const sessions = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath);
+async function deleteSessionJsonlFilesForProject(projectId: string): Promise<void> {
+  const sessions = sessionsDb.getSessionsByProjectIdIncludingArchived(projectId);
   // Including the transcripts a session has left behind: editing a message on
   // a provider that rewinds by branching moves the session onto a copy, and
   // the row stops pointing at the file the replaced turns are still in.
@@ -64,7 +65,7 @@ export async function deleteSessionJsonlFilesForProjectPath(projectPath: string)
 
 /**
  * - **Soft delete** (`force` false): set `isArchived` on the `projects` row (hide from the active list; DB only).
- * - **Force** (`force` true): for each session row for that `project_path`, delete the file at `jsonl_path`
+ * - **Force** (`force` true): for each session row of that project, delete the file at `jsonl_path`
  *   (when set), then remove session rows and the `projects` row.
  */
 export async function deleteOrArchiveProject(projectId: string, force: boolean): Promise<void> {
@@ -81,8 +82,8 @@ export async function deleteOrArchiveProject(projectId: string, force: boolean):
     return;
   }
 
-  await deleteSessionJsonlFilesForProjectPath(row.project_path);
-  sessionsDb.deleteSessionsByProjectPath(row.project_path);
+  await deleteSessionJsonlFilesForProject(projectId);
+  sessionsDb.deleteSessionsByProjectId(projectId);
   projectsDb.deleteProjectById(projectId);
 }
 

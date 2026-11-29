@@ -86,10 +86,19 @@ CREATE TABLE IF NOT EXISTS notification_channel_endpoints (
 );
 `;
 
+/**
+ * A Workspace project: a name and a chat list over one VM directory.
+ *
+ * The directory is not the project's identity. Several projects may point at
+ * the same `project_path`, each with its own name and its own sessions
+ * (`sessions.project_id`). The earliest registered active project of a path
+ * is that path's home project: sessions found on disk without an owning
+ * project (CLI runs, history from before projects had ids) land there.
+ */
 export const PROJECTS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS projects (
     project_id TEXT PRIMARY KEY NOT NULL,
-    project_path TEXT NOT NULL UNIQUE,
+    project_path TEXT NOT NULL,
     custom_project_name TEXT DEFAULT NULL,
     isStarred BOOLEAN DEFAULT 0,
     isArchived BOOLEAN DEFAULT 0
@@ -132,6 +141,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     provider_session_id TEXT,
     custom_name TEXT,
     project_path TEXT,
+    -- The Workspace project the session belongs to. \`project_path\` is only
+    -- where it runs: two projects can share a directory, and a session is
+    -- listed in, and reachable through, its own project only.
+    project_id TEXT,
     jsonl_path TEXT,
     -- Model and reasoning effort this session runs with. Written when the user
     -- changes either selection and on every send, so reopening a session
@@ -146,9 +159,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (session_id),
-    FOREIGN KEY (project_path) REFERENCES projects(project_path)
+    FOREIGN KEY (project_id) REFERENCES projects(project_id)
     ON DELETE SET NULL
-    ON UPDATE CASCADE
 );
 `;
 

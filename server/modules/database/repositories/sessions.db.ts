@@ -8,6 +8,8 @@ type SessionRow = {
   provider: string;
   provider_session_id: string | null;
   project_path: string | null;
+  /** The Workspace project that lists this session; NULL only for a session without a path. */
+  project_id: string | null;
   jsonl_path: string | null;
   custom_name: string | null;
   /** Model this session runs with; NULL until the app records one for it. */
@@ -39,7 +41,7 @@ function preservePinsOnReplacement(sourceId: string, targetId: string, replace: 
 }
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, model, effort, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, project_id, jsonl_path, custom_name, model, effort, forked_from_session_id, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
@@ -80,6 +82,17 @@ function normalizeSessionRows(rows: SessionRow[]): SessionRow[] {
 function normalizeProjectPathForProvider(provider: string, projectPath: string): string {
   void provider;
   return normalizeProjectPath(projectPath);
+}
+
+/**
+ * The project a new session row goes to: the given one, or the home project
+ * of its path (registered on the spot, since every session needs a project).
+ */
+function resolveSessionProjectId(projectPath: string, projectId?: string | null): string | null {
+  if (projectId) {
+    return projectId;
+  }
+  return projectsDb.createProjectPath(projectPath).project?.project_id ?? null;
 }
 
 export const sessionsDb = {
@@ -125,9 +138,11 @@ export const sessionsDb = {
     const updatedAtValue = normalizeTimestamp(updatedAt);
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
 
-    // First, ensure the project path is recorded in the projects table,
-    // since it's a foreign key in the sessions table.
-    projectsDb.createProjectPath(normalizedProjectPath);
+    // A session found on disk names only its directory. A row that already
+    // has a project keeps it while the directory stays the same — that is how
+    // a chat started in a second project over a shared directory stays there.
+    // Anything else goes to the path's home project.
+    const homeProjectId = resolveSessionProjectId(normalizedProjectPath);
 
     const existing = db
       .prepare(
@@ -142,6 +157,7 @@ export const sessionsDb = {
         `UPDATE sessions SET
            provider = ?,
            updated_at = COALESCE(?, CURRENT_TIMESTAMP),
+           project_id = CASE WHEN project_id IS NOT NULL AND project_path = ? THEN project_id ELSE ? END,
            project_path = ?,
            jsonl_path = ?,
            isArchived = CASE WHEN ? IS NULL OR julianday(?) > julianday(updated_at) THEN 0 ELSE isArchived END,
@@ -153,6 +169,8 @@ export const sessionsDb = {
       ).run(
         provider,
         updatedAtValue,
+        normalizedProjectPath,
+        homeProjectId,
         normalizedProjectPath,
         jsonlPath ?? null,
         updatedAtValue,
@@ -168,12 +186,16 @@ export const sessionsDb = {
     // keyed by the provider-native id for both columns. The ON CONFLICT path
     // covers legacy rows that predate the provider_session_id mapping.
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, project_id, jsonl_path, isArchived, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
        ON CONFLICT(session_id) DO UPDATE SET
          provider = excluded.provider,
          provider_session_id = excluded.provider_session_id,
          updated_at = excluded.updated_at,
+         project_id = CASE
+           WHEN sessions.project_id IS NOT NULL AND sessions.project_path = excluded.project_path THEN sessions.project_id
+           ELSE excluded.project_id
+         END,
          project_path = excluded.project_path,
          jsonl_path = excluded.jsonl_path,
          isArchived = CASE WHEN ? IS NULL OR julianday(excluded.updated_at) > julianday(sessions.updated_at) THEN 0 ELSE sessions.isArchived END,
@@ -188,6 +210,7 @@ export const sessionsDb = {
       providerSessionId,
       customName ?? null,
       normalizedProjectPath,
+      homeProjectId,
       jsonlPath ?? null,
       createdAtValue,
       updatedAtValue,
@@ -205,22 +228,24 @@ export const sessionsDb = {
    * stays NULL until the provider runtime announces its own id and
    * `assignProviderSessionId` records the mapping. `customName` is derived
    * from the first visible CloudCLI message by the sessions service.
+   * `projectId` is the project the chat was started in; without one the
+   * session goes to the home project of its path.
    */
   createAppSession(
     sessionId: string,
     provider: string,
     projectPath: string,
     customName?: string,
+    projectId?: string | null,
   ): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
-
-    projectsDb.createProjectPath(normalizedProjectPath);
+    const sessionProjectId = resolveSessionProjectId(normalizedProjectPath, projectId);
 
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    ).run(sessionId, provider, customName ?? null, normalizedProjectPath);
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, project_id, jsonl_path, isArchived, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(sessionId, provider, customName ?? null, normalizedProjectPath, sessionProjectId);
 
     return sessionId;
   },
@@ -241,13 +266,14 @@ export const sessionsDb = {
     providerSessionId: string;
     jsonlPath: string;
     forkedFromSessionId: string;
+    /** The source session's project: a fork stays in the project it was made in. */
+    projectId?: string | null;
     model: string | null;
     effort: string | null;
   }): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(input.provider, input.projectPath);
-
-    projectsDb.createProjectPath(normalizedProjectPath);
+    const sessionProjectId = resolveSessionProjectId(normalizedProjectPath, input.projectId);
 
     // The watcher may already have created a row for the new transcript. Its
     // id is the provider-native one, which is what this row claims, so replace
@@ -256,14 +282,15 @@ export const sessionsDb = {
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, input.sessionId);
       db.prepare(
-        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, forked_from_session_id, isArchived, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, project_id, jsonl_path, model, effort, forked_from_session_id, isArchived, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       ).run(
         input.sessionId,
         input.provider,
         input.providerSessionId,
         input.customName,
         normalizedProjectPath,
+        sessionProjectId,
         input.jsonlPath,
         input.model,
         input.effort,
@@ -585,7 +612,7 @@ export const sessionsDb = {
          SELECT parent.* FROM sessions AS parent
          JOIN fork_ancestors AS child
            ON parent.session_id = child.forked_from_session_id
-          AND parent.project_path = child.project_path
+          AND parent.project_id IS child.project_id
           AND parent.provider = child.provider
          WHERE parent.isArchived = 0
        )
@@ -691,7 +718,7 @@ export const sessionsDb = {
       .prepare(
         `SELECT sessions.*
          FROM sessions
-         LEFT JOIN projects ON projects.project_path = sessions.project_path
+         LEFT JOIN projects ON projects.project_id = sessions.project_id
          WHERE ${visibilityClause}
          ORDER BY julianday(COALESCE(sessions.updated_at, sessions.created_at)) DESC,
                   sessions.session_id DESC
@@ -702,7 +729,7 @@ export const sessionsDb = {
       .prepare(
         `SELECT COUNT(*) AS count
          FROM sessions
-         LEFT JOIN projects ON projects.project_path = sessions.project_path
+         LEFT JOIN projects ON projects.project_id = sessions.project_id
          WHERE ${visibilityClause}`
       )
       .get() as { count: number } | undefined;
@@ -747,59 +774,57 @@ export const sessionsDb = {
   },
 
   /**
-   * Permanent project deletion must see every session row for the path,
+   * Permanent project deletion must see every session row of the project,
    * including archived ones, so their transcript files can be cleaned up.
+   * Sessions of other projects over the same directory are not included.
    */
-  getSessionsByProjectPathIncludingArchived(projectPath: string): SessionRow[] {
+  getSessionsByProjectIdIncludingArchived(projectId: string): SessionRow[] {
     const db = getConnection();
-    const normalizedProjectPath = normalizeProjectPath(projectPath);
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE project_path = ?`
+         WHERE project_id = ?`
       )
-      .all(normalizedProjectPath) as SessionRow[];
+      .all(projectId) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },
 
-  getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number): SessionRow[] {
+  /** One page of a project's own chat list, newest first (projects module sidebar payloads). */
+  getSessionsByProjectIdPage(projectId: string, limit: number, offset: number): SessionRow[] {
     const db = getConnection();
-    const normalizedProjectPath = normalizeProjectPath(projectPath);
     const rows = db
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE project_path = ?
+         WHERE project_id = ?
            AND isArchived = 0
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(normalizedProjectPath, limit, offset) as SessionRow[];
+      .all(projectId, limit, offset) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },
 
-  countSessionsByProjectPath(projectPath: string): number {
+  countSessionsByProjectId(projectId: string): number {
     const db = getConnection();
-    const normalizedProjectPath = normalizeProjectPath(projectPath);
     const row = db
       .prepare(
         `SELECT COUNT(*) AS count
          FROM sessions
-         WHERE project_path = ?
+         WHERE project_id = ?
            AND isArchived = 0`
       )
-      .get(normalizedProjectPath) as { count: number } | undefined;
+      .get(projectId) as { count: number } | undefined;
 
     return Number(row?.count ?? 0);
   },
 
-  deleteSessionsByProjectPath(projectPath: string): void {
+  deleteSessionsByProjectId(projectId: string): void {
     const db = getConnection();
-    const normalizedProjectPath = normalizeProjectPath(projectPath);
-    db.prepare(`DELETE FROM sessions WHERE project_path = ?`).run(normalizedProjectPath);
+    db.prepare(`DELETE FROM sessions WHERE project_id = ?`).run(projectId);
   },
 
   getSessionName(sessionId: string, provider: string): string | null {

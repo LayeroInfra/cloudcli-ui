@@ -2,11 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb } from '@/modules/database/index.js';
-import type {
-  CreateProjectPathResult,
-  ProjectRepositoryRow,
-  WorkspacePathValidationResult,
-} from '@/shared/types.js';
+import type { ProjectRepositoryRow, WorkspacePathValidationResult } from '@/shared/types.js';
 import { AppError, normalizeProjectPath, validateWorkspacePath } from '@/shared/utils.js';
 
 type CreateProjectInput = {
@@ -17,8 +13,7 @@ type CreateProjectInput = {
 type CreateProjectDependencies = {
   validatePath: (projectPath: string) => Promise<WorkspacePathValidationResult>;
   ensureWorkspaceDirectory: (projectPath: string) => Promise<void>;
-  persistProjectPath: (projectPath: string, customName: string | null) => CreateProjectPathResult;
-  getProjectByPath: (projectPath: string) => ProjectRepositoryRow | null;
+  persistProject: (projectPath: string, customName: string | null) => ProjectRepositoryRow;
 };
 
 type ProjectApiView = {
@@ -37,7 +32,7 @@ type ProjectApiView = {
 };
 
 type CreateProjectServiceResult = {
-  outcome: 'created' | 'reactivated_archived';
+  outcome: 'created';
   project: ProjectApiView;
 };
 
@@ -53,10 +48,8 @@ const defaultDependencies: CreateProjectDependencies = {
       });
     }
   },
-  persistProjectPath: (projectPath: string, customName: string | null): CreateProjectPathResult =>
-    projectsDb.createProjectPath(projectPath, customName),
-  getProjectByPath: (projectPath: string): ProjectRepositoryRow | null =>
-    projectsDb.getProjectPath(projectPath),
+  persistProject: (projectPath: string, customName: string | null): ProjectRepositoryRow =>
+    projectsDb.createProject(projectPath, customName),
 };
 
 function resolveDisplayName(customName: string | null | undefined, projectPath: string): string {
@@ -110,27 +103,13 @@ export async function createProject(
   await dependencies.ensureWorkspaceDirectory(resolvedProjectPath);
 
   const normalizedCustomName = resolveDisplayName(input.customName ?? null, resolvedProjectPath);
-  const persistedProject = dependencies.persistProjectPath(resolvedProjectPath, normalizedCustomName);
+  // Always a new project, even over a directory other projects already use:
+  // a project is a name and a chat list, not its directory. The new one starts
+  // with no chats; existing chats of the directory stay in their projects.
+  const projectRow = dependencies.persistProject(resolvedProjectPath, normalizedCustomName);
 
-  if (persistedProject.outcome === 'active_conflict') {
-    throw new AppError('Project path already exists and is active', {
-      code: 'PROJECT_ALREADY_EXISTS',
-      statusCode: 409,
-      details: `Project path already exists: ${resolvedProjectPath}`,
-    });
-  }
-
-  const projectRow = persistedProject.project ?? dependencies.getProjectByPath(resolvedProjectPath);
-  if (!projectRow) {
-    throw new AppError('Failed to resolve project after creation', {
-      code: 'PROJECT_CREATE_FAILED',
-      statusCode: 500,
-    });
-  }
-
-  // Archived rows intentionally remain archived when reused, as requested.
   return {
-    outcome: persistedProject.outcome,
+    outcome: 'created',
     project: mapProjectRowToApiView(projectRow),
   };
 }

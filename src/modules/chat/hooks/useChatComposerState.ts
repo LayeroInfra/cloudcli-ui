@@ -1289,6 +1289,7 @@ export function useChatComposerState({
         try {
           const response = await api.providers.createSession({
             provider,
+            projectId: selectedProject.projectId || undefined,
             projectPath: resolvedProjectPath,
             initialMessage: messageContent,
           });
