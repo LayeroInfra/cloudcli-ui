@@ -15,45 +15,89 @@ function normalizeProjectDisplayName(projectPath: string, customProjectName: str
     return directoryName || projectPath;
 }
 
+const PROJECT_COLUMNS = 'project_id, project_path, custom_project_name, isStarred, isArchived';
+
+/**
+ * Picks the home project of a path: the earliest registered active project,
+ * or, when every project of the path is archived, the earliest archived one.
+ * Several projects can share a path; this is the one that owns sessions
+ * found on disk without a project of their own.
+ */
+const HOME_PROJECT_SQL = `
+    SELECT ${PROJECT_COLUMNS}
+    FROM projects
+    WHERE project_path = ?
+    ORDER BY isArchived ASC, rowid ASC
+    LIMIT 1
+`;
+
 export const projectsDb = {
+    /**
+     * Makes sure a path has a home project and returns it.
+     *
+     * Used wherever the app learns about a directory without being told which
+     * project it belongs to: sessions indexed from disk, external agent runs.
+     * It never adds a second project to a path — `createProject` does that.
+     * An active project wins (`active_conflict`); a path whose projects are all
+     * archived gets its home project back (`reactivated_archived`).
+     */
     createProjectPath(projectPath: string, customProjectName: string | null = null): CreateProjectPathResult {
         const db = getConnection();
         const normalizedProjectPath = normalizeProjectPath(projectPath);
-        const normalizedProjectName = normalizeProjectDisplayName(normalizedProjectPath, customProjectName);
-        const attemptedId = randomUUID();
-        const row = db.prepare(`
-        INSERT INTO projects (project_id, project_path, custom_project_name, isArchived)
-            VALUES (?, ?, ?, 0)
-            ON CONFLICT(project_path) DO UPDATE SET
-            isArchived = 0
-            WHERE projects.isArchived = 1
-            RETURNING project_id, project_path, custom_project_name, isStarred, isArchived
-        `).get(attemptedId, normalizedProjectPath, normalizedProjectName) as ProjectRepositoryRow | undefined;
+        const home = db.prepare(HOME_PROJECT_SQL).get(normalizedProjectPath) as ProjectRepositoryRow | undefined;
 
-        if (row) {
-            return {
-                outcome: row.project_id === attemptedId ? 'created' : 'reactivated_archived',
-                project: row,
-            };
+        if (home && !home.isArchived) {
+            return { outcome: 'active_conflict', project: home };
         }
 
-        const existingProject = projectsDb.getProjectPath(normalizedProjectPath);
-        return {
-            outcome: 'active_conflict',
-            project: existingProject,
-        };
+        if (home) {
+            db.prepare('UPDATE projects SET isArchived = 0 WHERE project_id = ?').run(home.project_id);
+            return { outcome: 'reactivated_archived', project: { ...home, isArchived: 0 } };
+        }
+
+        return { outcome: 'created', project: projectsDb.createProject(normalizedProjectPath, customProjectName) };
     },
 
-    getProjectPath(projectPath: string): ProjectRepositoryRow | null {
+    /**
+     * Inserts a new project for a path, whether or not the path already has
+     * projects. Used by the projects module when a person adds a project: two
+     * projects over one directory keep separate names and chat lists.
+     */
+    createProject(projectPath: string, customProjectName: string | null = null): ProjectRepositoryRow {
         const db = getConnection();
         const normalizedProjectPath = normalizeProjectPath(projectPath);
-        const row = db.prepare(`
-            SELECT project_id, project_path, custom_project_name, isStarred, isArchived
-            FROM projects
-            WHERE project_path = ?
-        `).get(normalizedProjectPath) as ProjectRepositoryRow | undefined;
+        return db.prepare(`
+            INSERT INTO projects (project_id, project_path, custom_project_name, isStarred, isArchived)
+            VALUES (?, ?, ?, 0, 0)
+            RETURNING ${PROJECT_COLUMNS}
+        `).get(
+            randomUUID(),
+            normalizedProjectPath,
+            normalizeProjectDisplayName(normalizedProjectPath, customProjectName),
+        ) as ProjectRepositoryRow;
+    },
 
+    /** The home project of a path (see `HOME_PROJECT_SQL`), or null when the path has none. */
+    getProjectPath(projectPath: string): ProjectRepositoryRow | null {
+        const db = getConnection();
+        const row = db.prepare(HOME_PROJECT_SQL).get(normalizeProjectPath(projectPath)) as ProjectRepositoryRow | undefined;
         return row ?? null;
+    },
+
+    /**
+     * The project a session belongs to: its own `project_id`, or, for a row
+     * that has none, the home project of its path. Used by the providers and
+     * websocket modules wherever a session is shown with its project, so a
+     * chat is always reported under the project that lists it.
+     */
+    getProjectForSession(session: { project_id?: string | null; project_path: string | null }): ProjectRepositoryRow | null {
+        if (session.project_id) {
+            const own = projectsDb.getProjectById(session.project_id);
+            if (own) {
+                return own;
+            }
+        }
+        return session.project_path?.trim() ? projectsDb.getProjectPath(session.project_path) : null;
     },
 
     getProjectById(projectId: string): ProjectRepositoryRow | null {
@@ -89,9 +133,10 @@ export const projectsDb = {
     getProjectPaths(): ProjectRepositoryRow[] {
         const db = getConnection();
         return db.prepare(`
-            SELECT project_id, project_path, custom_project_name, isStarred, isArchived
+            SELECT ${PROJECT_COLUMNS}
             FROM projects
             WHERE isArchived = 0
+            ORDER BY rowid
         `).all() as ProjectRepositoryRow[];
     },
 
@@ -102,32 +147,19 @@ export const projectsDb = {
     getArchivedProjectPaths(): ProjectRepositoryRow[] {
         const db = getConnection();
         return db.prepare(`
-            SELECT project_id, project_path, custom_project_name, isStarred, isArchived
+            SELECT ${PROJECT_COLUMNS}
             FROM projects
             WHERE isArchived = 1
+            ORDER BY rowid
         `).all() as ProjectRepositoryRow[];
     },
 
-    getCustomProjectName(projectPath: string): string | null {
-        const db = getConnection();
-        const normalizedProjectPath = normalizeProjectPath(projectPath);
-        const row = db.prepare(`
-            SELECT custom_project_name
-            FROM projects
-            WHERE project_path = ?
-        `).get(normalizedProjectPath) as Pick<ProjectRepositoryRow, 'custom_project_name'> | undefined;
-
-        return row?.custom_project_name ?? null;
-    },
-
+    /** Renames the home project of a path, registering one if the path has none. Test setup uses it. */
     updateCustomProjectName(projectPath: string, customProjectName: string | null): void {
-        const db = getConnection();
-        const normalizedProjectPath = normalizeProjectPath(projectPath);
-        db.prepare(`
-            INSERT INTO projects (project_id, project_path, custom_project_name)
-            VALUES (?, ?, ?)
-            ON CONFLICT(project_path) DO UPDATE SET custom_project_name = excluded.custom_project_name
-        `).run(randomUUID(), normalizedProjectPath, customProjectName);
+        const project = projectsDb.createProjectPath(projectPath).project;
+        if (project) {
+            projectsDb.updateCustomProjectNameById(project.project_id, customProjectName);
+        }
     },
 
     updateCustomProjectNameById(projectId: string, customProjectName: string | null): void {
@@ -137,16 +169,6 @@ export const projectsDb = {
             SET custom_project_name = ?
             WHERE project_id = ?
         `).run(customProjectName, projectId);
-    },
-
-    updateProjectIsStarred(projectPath: string, isStarred: boolean): void {
-        const db = getConnection();
-        const normalizedProjectPath = normalizeProjectPath(projectPath);
-        db.prepare(`
-            UPDATE projects
-            SET isStarred = ?
-            WHERE project_path = ?
-        `).run(isStarred ? 1 : 0, normalizedProjectPath);
     },
 
     updateProjectIsStarredById(projectId: string, isStarred: boolean): void {
@@ -175,15 +197,6 @@ export const projectsDb = {
             SET isArchived = ?
             WHERE project_id = ?
         `).run(isArchived ? 1 : 0, projectId);
-    },
-
-    deleteProjectPath(projectPath: string): void {
-        const db = getConnection();
-        const normalizedProjectPath = normalizeProjectPath(projectPath);
-        db.prepare(`
-            DELETE FROM projects
-            WHERE project_path = ?
-        `).run(normalizedProjectPath);
     },
 
     deleteProjectById(projectId: string): void {

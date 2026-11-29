@@ -17,7 +17,7 @@ import type {
   NormalizedMessage,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
-import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
+import { AppError, createNormalizedMessage, normalizeProjectPath, sliceTailPage } from '@/shared/index.js';
 
 /**
  * One session the running-sessions poll reports as busy.
@@ -49,6 +49,8 @@ type CreateAppSessionResult = {
   sessionId: string;
   provider: LLMProvider;
   projectPath: string;
+  /** The project the session is listed in. */
+  projectId: string | null;
   sessionName: string;
 };
 
@@ -143,6 +145,21 @@ function resolveProjectDisplayName(
   }
 
   return path.basename(projectPath) || projectPath;
+}
+
+/**
+ * Looks up a session's project once per project (or path, for a row without
+ * a project id) for list endpoints that resolve many sessions at a time.
+ */
+function lookupSessionProject(
+  session: { project_id: string | null; project_path: string | null },
+  cache: Map<string, ReturnType<typeof projectsDb.getProjectForSession>>,
+): ReturnType<typeof projectsDb.getProjectForSession> {
+  const key = session.project_id ? `project:${session.project_id}` : `path:${session.project_path?.trim() ?? ''}`;
+  if (!cache.has(key)) {
+    cache.set(key, session.project_id || session.project_path?.trim() ? projectsDb.getProjectForSession(session) : null);
+  }
+  return cache.get(key) ?? null;
 }
 
 /**
@@ -354,17 +371,10 @@ export const sessionsService = {
    */
   listRecentSessions(limit: number, offset: number): RecentSessionsPage {
     const page = sessionsDb.getRecentSessionsPage(limit, offset);
-    const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
+    const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectForSession>>();
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
-      let project = null;
-
-      if (projectPath) {
-        if (!projectCache.has(projectPath)) {
-          projectCache.set(projectPath, projectsDb.getProjectPath(projectPath));
-        }
-        project = projectCache.get(projectPath) ?? null;
-      }
+      const project = lookupSessionProject(session, projectCache);
 
       return {
         sessionId: session.session_id,
@@ -410,7 +420,7 @@ export const sessionsService = {
       if (!session) {
         throw new AppError('Session was not found.', { code: 'SESSION_NOT_FOUND', statusCode: 404 });
       }
-      const project = session.project_path ? projectsDb.getProjectPath(session.project_path) : null;
+      const project = projectsDb.getProjectForSession(session);
       if (session.isArchived || project?.isArchived) {
         throw new AppError('Restore the archived session or project before pinning.', {
           code: 'SESSION_ARCHIVED', statusCode: 409,
@@ -464,8 +474,31 @@ export const sessionsService = {
     provider: LLMProvider,
     projectPath: string,
     initialMessage: string,
+    projectId?: string | null,
   ): CreateAppSessionResult {
-    const normalizedProjectPath = projectPath.trim();
+    // A chat started from a project belongs to that project, and runs in its
+    // directory. Several projects can share the directory, so the path alone
+    // cannot say which one the chat is for; it is only the fallback for
+    // callers that have no project (external agent runs), and then the chat
+    // goes to the directory's home project.
+    let normalizedProjectPath = projectPath.trim();
+    if (projectId) {
+      const project = projectsDb.getProjectById(projectId);
+      if (!project) {
+        throw new AppError(`Project "${projectId}" was not found.`, {
+          code: 'PROJECT_NOT_FOUND',
+          statusCode: 404,
+        });
+      }
+      if (normalizedProjectPath && normalizeProjectPath(normalizedProjectPath) !== normalizeProjectPath(project.project_path)) {
+        throw new AppError('projectPath does not match the project.', {
+          code: 'PROJECT_PATH_MISMATCH',
+          statusCode: 400,
+        });
+      }
+      normalizedProjectPath = project.project_path;
+    }
+
     if (!normalizedProjectPath) {
       throw new AppError('projectPath is required.', {
         code: 'PROJECT_PATH_REQUIRED',
@@ -475,12 +508,13 @@ export const sessionsService = {
 
     const sessionId = randomUUID();
     const sessionName = buildCloudCliSessionName(initialMessage);
-    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName);
+    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName, projectId ?? null);
 
     return {
       sessionId,
       provider,
       projectPath: normalizedProjectPath,
+      projectId: sessionsDb.getSessionById(sessionId)?.project_id ?? null,
       sessionName,
     };
   },
@@ -542,6 +576,7 @@ export const sessionsService = {
       providerSessionId: forked.providerSessionId,
       jsonlPath: forked.jsonlPath,
       forkedFromSessionId: sessionId,
+      projectId: source.project_id,
       // A fork that silently dropped to the catalog default would answer
       // differently from the conversation it was branched from.
       model: source.model,
@@ -554,6 +589,7 @@ export const sessionsService = {
       sessionId: forkSessionId,
       provider,
       projectPath: source.project_path ?? '',
+      projectId: source.project_id,
       sessionName,
     };
   },
@@ -815,7 +851,7 @@ export const sessionsService = {
     }
 
     const projectPath = session.project_path?.trim() ? session.project_path : null;
-    const project = projectPath ? projectsDb.getProjectPath(projectPath) : null;
+    const project = projectPath ? projectsDb.getProjectForSession(session) : null;
 
     return {
       sessionId: session.session_id,
@@ -844,18 +880,11 @@ export const sessionsService = {
    */
   listArchivedSessions(): ArchivedSessionListItem[] {
     const archivedSessions = sessionsDb.getArchivedSessions();
-    const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectPath>>();
+    const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectForSession>>();
 
     return archivedSessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
-      let project = null;
-
-      if (projectPath) {
-        if (!projectCache.has(projectPath)) {
-          projectCache.set(projectPath, projectsDb.getProjectPath(projectPath));
-        }
-        project = projectCache.get(projectPath) ?? null;
-      }
+      const project = lookupSessionProject(session, projectCache);
 
       return {
         sessionId: session.session_id,

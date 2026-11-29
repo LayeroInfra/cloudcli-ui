@@ -39,7 +39,7 @@ done
 case "$DATA" in fixtures|prod-copy) ;; *) echo "--data must be fixtures or prod-copy" >&2; exit 2 ;; esac
 [[ "$SHOTS" =~ ^/[A-Za-z0-9/_.,?=\&%-]*$ ]] || { echo "--shots: comma-separated paths starting with /" >&2; exit 2; }
 if [ -n "$REF" ]; then ARGS+=(--ref "$REF"); fi
-[ -n "$TITLE" ] || TITLE="stage ${REF:-$(git -C /srv/Layero/cloud-cli symbolic-ref --quiet --short HEAD || echo HEAD)}$([ "$RESET" = 1 ] && echo " (reset, $DATA)")"
+[ -n "$TITLE" ] || TITLE="stage ${REF:-$(git -C /srv/Layero/cloud-cli symbolic-ref --quiet --short HEAD || echo HEAD)}$([ "$RESET" != 1 ] || echo " (reset, $DATA)")"
 
 exec "$HOME/.local/bin/workspace-trigger-build" --job stage --title "$TITLE" "${ARGS[@]}" \
   --var "WORKSPACE_STAGE_RESET=$RESET" \

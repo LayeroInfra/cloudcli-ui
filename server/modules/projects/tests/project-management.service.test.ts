@@ -32,8 +32,7 @@ test('createProject throws when path validation fails', async () => {
         {
           validatePath: async () => ({ valid: false, error: 'blocked path' }),
           ensureWorkspaceDirectory: async () => undefined,
-          persistProjectPath: () => ({ outcome: 'created', project: projectRow }),
-          getProjectByPath: () => projectRow,
+          persistProject: () => projectRow,
         },
       ),
     (error: unknown) => {
@@ -46,26 +45,24 @@ test('createProject throws when path validation fails', async () => {
   );
 });
 
-test('createProject throws conflict when active project path already exists', async () => {
-  await assert.rejects(
-    async () =>
-      createProject(
-        { projectPath: '/workspace/my-project' },
-        {
-          validatePath: async () => ({ valid: true, resolvedPath: '/workspace/my-project' }),
-          ensureWorkspaceDirectory: async () => undefined,
-          persistProjectPath: () => ({ outcome: 'active_conflict', project: projectRow }),
-          getProjectByPath: () => projectRow,
-        },
-      ),
-    (error: unknown) => {
-      assert.ok(error instanceof AppError);
-      assert.equal(error.code, 'PROJECT_ALREADY_EXISTS');
-      assert.equal(error.statusCode, 409);
-      assert.equal(error.details, 'Project path already exists: /workspace/my-project');
-      return true;
+test('createProject adds a second project over a directory another project already uses', async () => {
+  const persisted: Array<{ projectPath: string; customName: string | null }> = [];
+  const result = await createProject(
+    { projectPath: '/workspace/my-project', customName: 'Second view' },
+    {
+      validatePath: async () => ({ valid: true, resolvedPath: '/workspace/my-project' }),
+      ensureWorkspaceDirectory: async () => undefined,
+      persistProject: (projectPath, customName) => {
+        persisted.push({ projectPath, customName });
+        return { ...projectRow, project_id: 'project-2', custom_project_name: customName };
+      },
     },
   );
+
+  assert.deepEqual(persisted, [{ projectPath: '/workspace/my-project', customName: 'Second view' }]);
+  assert.equal(result.outcome, 'created');
+  assert.equal(result.project.projectId, 'project-2');
+  assert.equal(result.project.displayName, 'Second view');
 });
 
 test('createProject falls back to directory name when custom name is not provided', async () => {
@@ -76,42 +73,14 @@ test('createProject falls back to directory name when custom name is not provide
     {
       validatePath: async () => ({ valid: true, resolvedPath: '/workspace/my-project' }),
       ensureWorkspaceDirectory: async () => undefined,
-      persistProjectPath: (_projectPath, customName) => {
+      persistProject: (_projectPath, customName) => {
         capturedCustomName = customName;
-        return {
-          outcome: 'created',
-          project: {
-            ...projectRow,
-            custom_project_name: customName,
-          },
-        };
+        return { ...projectRow, custom_project_name: customName };
       },
-      getProjectByPath: () => projectRow,
     },
   );
 
   assert.equal(capturedCustomName, 'my-project');
   assert.equal(result.outcome, 'created');
   assert.equal(result.project.displayName, 'my-project');
-});
-
-test('createProject returns archived reuse outcome when archived row is reused', async () => {
-  const result = await createProject(
-    { projectPath: '/workspace/my-project' },
-    {
-      validatePath: async () => ({ valid: true, resolvedPath: '/workspace/my-project' }),
-      ensureWorkspaceDirectory: async () => undefined,
-      persistProjectPath: () => ({
-        outcome: 'reactivated_archived',
-        project: {
-          ...projectRow,
-          isArchived: 1,
-        },
-      }),
-      getProjectByPath: () => projectRow,
-    },
-  );
-
-  assert.equal(result.outcome, 'reactivated_archived');
-  assert.equal(result.project.isArchived, true);
 });

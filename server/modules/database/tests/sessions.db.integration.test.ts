@@ -40,7 +40,8 @@ test('session archive queries hide archived rows from active project views', asy
     const activeSessions = sessionsDb.getAllSessions();
     const archivedSessions = sessionsDb.getArchivedSessions();
     const activeProjectSessions = sessionsDb.getSessionsByProjectPath('/workspace/demo-project');
-    const allProjectSessions = sessionsDb.getSessionsByProjectPathIncludingArchived('/workspace/demo-project');
+    const projectId = projectsDb.getProjectPath('/workspace/demo-project')!.project_id;
+    const allProjectSessions = sessionsDb.getSessionsByProjectIdIncludingArchived(projectId);
 
     assert.deepEqual(activeSessions.map((session) => session.session_id), ['session-active']);
     assert.deepEqual(archivedSessions.map((session) => session.session_id), ['session-archived']);
@@ -49,7 +50,7 @@ test('session archive queries hide archived rows from active project views', asy
       allProjectSessions.map((session) => session.session_id).sort(),
       ['session-active', 'session-archived'],
     );
-    assert.equal(sessionsDb.countSessionsByProjectPath('/workspace/demo-project'), 1);
+    assert.equal(sessionsDb.countSessionsByProjectId(projectId), 1);
   });
 });
 

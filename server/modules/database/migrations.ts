@@ -96,7 +96,7 @@ const migrateLegacyWorkspaceTableIntoProjects = (db: Database): void => {
 
   console.log('Running migration: Migrating workspace_original_paths data into projects');
   db.exec(`
-    INSERT INTO projects (project_id, project_path, custom_project_name, isStarred, isArchived)
+    INSERT OR IGNORE INTO projects (project_id, project_path, custom_project_name, isStarred, isArchived)
     SELECT
       CASE
         WHEN workspace_id IS NULL OR trim(workspace_id) = ''
@@ -109,9 +109,9 @@ const migrateLegacyWorkspaceTableIntoProjects = (db: Database): void => {
       0
     FROM workspace_original_paths
     WHERE workspace_path IS NOT NULL AND trim(workspace_path) <> ''
-    ON CONFLICT(project_path) DO UPDATE SET
-      custom_project_name = COALESCE(projects.custom_project_name, excluded.custom_project_name),
-      isStarred = COALESCE(projects.isStarred, excluded.isStarred)
+      AND NOT EXISTS (
+        SELECT 1 FROM projects WHERE projects.project_path = workspace_original_paths.workspace_path
+      )
   `);
 };
 
@@ -501,6 +501,105 @@ const resetScanCursorForForkBackfill = (db: Database): void => {
   })();
 };
 
+const hasUniqueIndexOnColumn = (db: Database, tableName: string, columnName: string): boolean => {
+  const indexes = db.prepare(`PRAGMA index_list(${tableName})`).all() as Array<{ name: string; unique: number }>;
+  return indexes.some((index) => {
+    if (!index.unique) {
+      return false;
+    }
+    const columns = db.prepare(`PRAGMA index_info("${index.name}")`).all() as Array<{ name: string }>;
+    return columns.length === 1 && columns[0].name === columnName;
+  });
+};
+
+/**
+ * Phase 1 of the Workspace data model: a project is no longer its directory.
+ *
+ * Before: `projects.project_path` was UNIQUE and sessions belonged to a
+ * project through `sessions.project_path REFERENCES projects(project_path)`,
+ * so two projects could never share a directory and every chat in a directory
+ * was every such project's chat.
+ *
+ * After: the path is a plain indexed column, and each session names its
+ * project in `sessions.project_id REFERENCES projects(project_id)`. Every
+ * existing path has exactly one project, so the backfill is exact: each
+ * session goes to the project that already listed it, and historic projects
+ * and sessions keep their ids and open as before.
+ *
+ * SQLite cannot drop a UNIQUE constraint or a foreign key in place, so both
+ * tables are rebuilt in one transaction. Rows are copied in rowid order: the
+ * earliest project of a path is its home project, and that must not change.
+ */
+const separateProjectsFromPaths = (db: Database): void => {
+  const sessionColumns = getTableInfo(db, 'sessions').map((column) => column.name);
+  const projectPathIsUnique = hasUniqueIndexOnColumn(db, 'projects', 'project_path');
+  if (sessionColumns.includes('project_id') && !projectPathIsUnique) {
+    return;
+  }
+
+  console.log('Running migration: Separating projects from their directories (sessions.project_id)');
+
+  // Copied explicitly: the columns every earlier migration has guaranteed.
+  const copiedSessionColumns = [
+    'session_id', 'provider', 'provider_session_id', 'custom_name', 'project_path', 'jsonl_path',
+    'model', 'effort', 'forked_from_session_id', 'isArchived', 'created_at', 'updated_at',
+  ].join(', ');
+  const projectIdBackfill = sessionColumns.includes('project_id')
+    ? `COALESCE(sessions.project_id, (
+         SELECT project_id FROM projects
+         WHERE projects.project_path = sessions.project_path
+         ORDER BY projects.rowid LIMIT 1
+       ))`
+    : `(SELECT project_id FROM projects
+        WHERE projects.project_path = sessions.project_path
+        ORDER BY projects.rowid LIMIT 1)`;
+
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN TRANSACTION');
+    db.exec('DROP TABLE IF EXISTS projects__new');
+    db.exec(PROJECTS_TABLE_SCHEMA_SQL.replace('projects (', 'projects__new ('));
+    db.exec(`
+      INSERT INTO projects__new (project_id, project_path, custom_project_name, isStarred, isArchived)
+      SELECT project_id, project_path, custom_project_name, isStarred, isArchived
+      FROM projects
+      ORDER BY rowid
+    `);
+
+    db.exec('DROP TABLE IF EXISTS sessions__new');
+    db.exec(SESSIONS_TABLE_SCHEMA_SQL.replace('sessions (', 'sessions__new ('));
+    db.exec(`
+      INSERT INTO sessions__new (${copiedSessionColumns}, project_id)
+      SELECT ${copiedSessionColumns}, ${projectIdBackfill}
+      FROM sessions
+      ORDER BY rowid
+    `);
+
+    db.exec('DROP TABLE sessions');
+    db.exec('ALTER TABLE sessions__new RENAME TO sessions');
+    db.exec('DROP TABLE projects');
+    db.exec('ALTER TABLE projects__new RENAME TO projects');
+
+    const violations = db.prepare('PRAGMA foreign_key_check(sessions)').all();
+    if (violations.length > 0) {
+      throw new Error(`foreign key check failed after rebuild: ${JSON.stringify(violations.slice(0, 5))}`);
+    }
+    db.exec('COMMIT');
+  } catch (migrationError) {
+    db.exec('ROLLBACK');
+    throw migrationError;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+};
+
+/**
+ * Gives every session path a project and every session a project id.
+ *
+ * Only a path with no project at all gets a new one; a path that already has
+ * projects is left as it is. Sessions without a project id go to their path's
+ * home project (the earliest registered one).
+ */
 const ensureProjectsForSessionPaths = (db: Database): void => {
   if (!tableExists(db, 'sessions')) {
     return;
@@ -514,9 +613,20 @@ const ensureProjectsForSessionPaths = (db: Database): void => {
       NULL,
       0,
       0
-    FROM sessions
-    WHERE project_path IS NOT NULL AND trim(project_path) <> ''
-    ON CONFLICT(project_path) DO NOTHING
+    FROM (
+      SELECT DISTINCT project_path FROM sessions
+      WHERE project_path IS NOT NULL AND trim(project_path) <> ''
+        AND NOT EXISTS (SELECT 1 FROM projects WHERE projects.project_path = sessions.project_path)
+    )
+  `);
+  db.exec(`
+    UPDATE sessions
+    SET project_id = (
+      SELECT project_id FROM projects
+      WHERE projects.project_path = sessions.project_path
+      ORDER BY projects.isArchived, projects.rowid LIMIT 1
+    )
+    WHERE project_id IS NULL AND project_path IS NOT NULL AND trim(project_path) <> ''
   `);
 };
 
@@ -565,6 +675,7 @@ export const runMigrations = (db: Database) => {
     addSessionModelColumn(db);
     addSessionEffortColumn(db);
     addForkedFromSessionIdColumn(db);
+    separateProjectsFromPaths(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
     ensureProjectsForSessionPaths(db);
@@ -573,6 +684,8 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_project_path ON sessions(project_path)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_project_id ON sessions(project_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_projects_project_path ON projects(project_path)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_forked_from ON sessions(forked_from_session_id)');
     // The due-message poll runs on a timer; without this it table-scans.
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_due ON scheduled_messages(status, scheduled_for)');

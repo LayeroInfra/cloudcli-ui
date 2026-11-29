@@ -133,8 +133,8 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
   };
 }
 
-function readProjectSessionsIncludingArchived(projectPath: string): ProjectSessionsPageResult {
-  const rows = sessionsDb.getSessionsByProjectPathIncludingArchived(projectPath) as SessionRepositoryRow[];
+function readProjectSessionsIncludingArchived(projectId: string): ProjectSessionsPageResult {
+  const rows = sessionsDb.getSessionsByProjectIdIncludingArchived(projectId) as SessionRepositoryRow[];
 
   return {
     sessions: rows.map(mapSessionRowToSummary),
@@ -144,19 +144,20 @@ function readProjectSessionsIncludingArchived(projectPath: string): ProjectSessi
 }
 
 /**
- * Reads one paginated project session slice from the DB and groups rows by provider.
+ * Reads one paginated slice of a project's own sessions. Other projects over
+ * the same directory have their own lists and are not included.
  */
-function readProjectSessionsPageByPath(
-  projectPath: string,
+function readProjectSessionsPage(
+  projectId: string,
   options: SessionPaginationOptions = {},
 ): ProjectSessionsPageResult {
   const pagination = normalizeSessionPagination(options);
-  const rows = sessionsDb.getSessionsByProjectPathPage(
-    projectPath,
+  const rows = sessionsDb.getSessionsByProjectIdPage(
+    projectId,
     pagination.limit,
     pagination.offset,
   ) as SessionRepositoryRow[];
-  const total = sessionsDb.countSessionsByProjectPath(projectPath);
+  const total = sessionsDb.countSessionsByProjectId(projectId);
 
   return {
     sessions: rows.map(mapSessionRowToSummary),
@@ -218,7 +219,7 @@ export async function getProjectsWithSessions(
         ? row.custom_project_name
         : await generateDisplayName(path.basename(projectPath) || projectPath, projectPath);
 
-    const sessionsPage = readProjectSessionsPageByPath(projectPath, {
+    const sessionsPage = readProjectSessionsPage(projectId, {
       limit: options.sessionsLimit,
       offset: options.sessionsOffset,
     });
@@ -247,8 +248,8 @@ export async function getProjectsWithSessions(
 }
 
 /**
- * Reads archived projects from DB and includes every session row for each
- * project path, because an archived workspace should surface all preserved
+ * Reads archived projects from DB and includes every session row of each
+ * project, because an archived workspace should surface all preserved
  * conversation history in the archive view regardless of each session's flag.
  */
 export async function getArchivedProjectsWithSessions(
@@ -273,7 +274,7 @@ export async function getArchivedProjectsWithSessions(
         ? row.custom_project_name
         : await generateDisplayName(path.basename(row.project_path) || row.project_path, row.project_path);
 
-    const sessionsPage = readProjectSessionsIncludingArchived(row.project_path);
+    const sessionsPage = readProjectSessionsIncludingArchived(row.project_id);
 
     archivedProjects.push({
       projectId: row.project_id,
@@ -308,7 +309,7 @@ export async function getProjectSessionsPage(
     });
   }
 
-  const sessionsPage = readProjectSessionsPageByPath(projectRow.project_path, options);
+  const sessionsPage = readProjectSessionsPage(projectRow.project_id, options);
   return {
     projectId: projectRow.project_id,
     sessions: sessionsPage.sessions,
