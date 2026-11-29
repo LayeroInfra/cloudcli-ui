@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInPage = nil
         showMessage("Подключаемся к пространству…")
         pendingToken = token
-        let page = WorkspacePage(token: token) { [weak self] loaded in
+        let page = WorkspacePage(token: token, identity: currentIdentity()) { [weak self] loaded in
           self?.completeHandoff(loaded)
         }
         page.dragRegions.onSwitchWorkspace = { [weak self] in self?.switchWorkspace(nil) }
@@ -213,7 +213,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       alert.beginSheetModal(for: window)
       return
     }
-    BrowserWindow.openStage(for: id)
+    page.webView.evaluateJavaScript("location.origin === 'https://127.0.0.1:19443' && localStorage.getItem('auth-token')") { [weak self, weak page] value, _ in
+      guard let page, self?.workspacePage === page, page.currentSessionID == id,
+            let token = value as? String, !token.isEmpty else { return }
+      BrowserWindow.openStage(for: id, workspaceToken: token)
+    }
   }
 
   private func ensureShareInstalled() -> Bool {

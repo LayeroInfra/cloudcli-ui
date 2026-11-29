@@ -89,16 +89,18 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, NST
     return browser
   }
 
-  // Stage windows share only their own login for this app run. Neither the
+  // Each stage window gets an isolated login. Neither the
   // production auth script nor its cookies are present in this configuration.
-  private static let stageStore = WKWebsiteDataStore.nonPersistent()
+  private var workspaceToken: String?
   private var expectedStageKey: String?
   private static let stageOrigin = URL(string: "https://127.0.0.1:19443/")!
 
-  static func openStage(for session: String) {
+  static func openStage(for session: String, workspaceToken: String) {
     let config = WKWebViewConfiguration()
+    let stageStore = WKWebsiteDataStore.nonPersistent()
     config.websiteDataStore = stageStore
     let browser = BrowserWindow(configuration: config, frame: nil)
+    browser.workspaceToken = workspaceToken
     browser.expectedStageKey = SHA256.hash(data: Data(session.utf8)).map { String(format: "%02x", $0) }.joined()
     browser.show()
     let cookie = HTTPCookie(properties: [.name: "workspace_stage", .value: "1",
@@ -117,11 +119,61 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, NST
       if let text = value as? String, let data = text.data(using: .utf8),
          let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
          let stage = body["stage"] as? [String: Any], stage["sessionKey"] as? String == expected {
-        view.load(URLRequest(url: Self.stageOrigin))
+        guard let credential = self.workspaceToken, let sha = stage["sha"] as? String else { return }
+        self.workspaceToken = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+          let grant = Self.stageGrant(key: expected, workspaceToken: credential)
+          DispatchQueue.main.async {
+            guard Self.open.contains(self) else { return }
+            guard let grant, grant.sha == sha else {
+              self.showStageMessage("Не удалось подтвердить владельца стенда. Проверьте, что стенд собран из вашей сессии.")
+              return
+            }
+            view.callAsyncJavaScript("""
+              if (location.origin !== 'https://127.0.0.1:19443' || location.pathname !== '/health' ||
+                  JSON.parse(document.body.innerText).stage.sessionKey !== key) return false;
+              localStorage.setItem('workspace-stage-auth-token', token);
+              return true;
+              """, arguments: ["token": grant.token, "key": expected], in: nil, in: .defaultClient) { result in
+              if case .success(let ok) = result, ok as? Bool == true {
+                view.load(URLRequest(url: Self.stageOrigin))
+              } else {
+                self.showStageMessage("Не удалось открыть авторизованное окно стенда.")
+              }
+            }
+          }
+        }
       } else {
         self.showStageMessage("Для этой сессии нет запущенного стенда. После сборки стенда из этой сессии откройте его снова.")
       }
     }
+  }
+
+  private struct StageGrant: Decodable {
+    let token: String
+    let sha: String
+  }
+
+  private static func stageGrant(key: String, workspaceToken: String) -> StageGrant? {
+    let ssh = Process(), input = Pipe(), output = Pipe()
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    ssh.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+    ssh.arguments = ["-F", home.appendingPathComponent(".config/layero-workspace/ssh/config").path,
+                     "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ClearAllForwardings=yes",
+                     "layero-workspace", "timeout 18 ~/.local/bin/workspace-stage-session"]
+    ssh.standardInput = input
+    ssh.standardOutput = output
+    ssh.standardError = FileHandle.nullDevice
+    do {
+      let data = try JSONEncoder().encode(["sessionKey": key, "workspaceToken": workspaceToken])
+      try ssh.run()
+      try input.fileHandleForWriting.write(contentsOf: data)
+      try input.fileHandleForWriting.close()
+      let reply = output.fileHandleForReading.readDataToEndOfFile()
+      ssh.waitUntilExit()
+      guard ssh.terminationStatus == 0 else { return nil }
+      return try JSONDecoder().decode(StageGrant.self, from: reply)
+    } catch { return nil }
   }
 
   private func showStageMessage(_ text: String) {
