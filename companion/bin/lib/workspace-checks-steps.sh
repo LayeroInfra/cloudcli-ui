@@ -5,7 +5,7 @@
 #   run_check_steps [step ...]   # no steps: all of CHECK_STEPS; sets CHECK_FAILED, CHECK_RESULTS
 #   quick_check_steps <base>     # the steps of a quick run (A5) for changes since <base>
 #   print_check_summary <label>
-#   post_check_status <sha> <state> <description>   # GitHub commit status, best effort
+#   post_check_status <sha> <state> <description>   # GitHub App status from the VM for a published SHA
 #
 # Every step runs even after one fails. Tests listed in ci/checks-quarantine.txt
 # are skipped. A new kind of check is a new step_<name> here plus its name in
@@ -16,7 +16,6 @@ CHECK_STEPS=(swift shell vm-scripts lint typecheck test-server test-client fake-
 # Steps that only a quick run uses: tests of what changed since WORKSPACE_CHECKS_BASE.
 CHECK_EXTRA_STEPS=(test-server-changed test-client-changed)
 CHECK_GITHUB_REPO="${WORKSPACE_GITHUB_REPO:-LayeroInfra/cloudcli-ui}"
-CHECK_STATUS_CONTEXT="workspace/checks"
 
 check_in_list() { local x="$1"; shift; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
 
@@ -176,16 +175,21 @@ print_check_summary() {
   fi
 }
 
-post_check_status() {
-  command -v gh >/dev/null 2>&1 || return 0
-  gh api -X POST "repos/$CHECK_GITHUB_REPO/statuses/$1" \
-    -f state="$2" -f context="$CHECK_STATUS_CONTEXT" -f description="$3" >/dev/null 2>&1 ||
-    echo "(GitHub status not posted: gh not signed in, or $1 not pushed yet)"
+# The Mac supplies the result; only the VM authenticates to GitHub.
+vm_check_status() {
+  python3 -c 'import json, sys
+repo, sha, state, description = sys.argv[1:]
+print(json.dumps(dict(repo=repo, sha=sha, state=state, description=description)))' \
+    "$CHECK_GITHUB_REPO" "$1" "$2" "${3:-}" |
+    ssh -T -F "${VM_COMMIT_SSH_CONFIG:-$HOME/.config/layero-workspace/ssh/config}" \
+      -o BatchMode=yes -o ConnectTimeout=8 "${WORKSPACE_DEPLOY_SSH_HOST:-layero-workspace}" \
+      '~/.local/bin/workspace-github status'
 }
 
-# check_status_is_green <sha>: true when GitHub already has workspace/checks = success for it.
+post_check_status() {
+  vm_check_status "$@"
+}
+
 check_status_is_green() {
-  command -v gh >/dev/null 2>&1 || return 1
-  [ "$(gh api "repos/$CHECK_GITHUB_REPO/commits/$1/statuses" \
-    --jq "[.[] | select(.context == \"$CHECK_STATUS_CONTEXT\")][0].state" 2>/dev/null)" = success ]
+  vm_check_status "$1" is-green
 }
