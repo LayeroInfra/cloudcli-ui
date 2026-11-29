@@ -336,3 +336,26 @@ WORKSPACE_OWNER=<owner> workspace-trigger-make core image C=builder TAG=v123
 Companion проверяет последние 100 релизов LayeroInfra/cloudcli-ui при запуске и каждые шесть часов. Если опубликована более новая стабильная версия для Apple Silicon, кнопка «Скачать версию …» открывает файл на GitHub. Проверку можно вызвать из меню приложения. Веб-релизы и prerelease пропускаются.
 
 Для выпуска измените версию в Info.plist, закоммитьте изменения, из чистой копии этого коммита выполните `companion/bin/package-update.sh`. В GitHub Release с тегом `companion-vX.Y.Z` вложите полученный `Layero-Workspace-X.Y.Z-macos-arm64.zip`. Это обновление уже настроенного Mac: распакуйте архив и откройте приложение рядом с каталогом cloudcli-companion. Секреты и раннер берутся из существующей установки. Комплект первичной настройки с ключами, созданный package.sh, предназначен только для приватной передачи.
+
+### Доступ VM к GitHub
+
+Приватная GitHub App организации LayeroInfra устанавливается только на
+`cloudcli-ui`. Ей нужны Contents, Pull requests, Commit statuses и Workflows
+с записью. В каталоге VM `~/.config/layero-workspace/github-app` хранятся
+`app-id` и `private.pem` (режим каталога 0700, файлов 0600). Приватный ключ
+не входит в репозиторий, комплект Companion и переменные задач на Mac.
+
+В рабочей копии Workspace на VM настрой Git один раз:
+
+```bash
+git config --local credential.https://github.com.useHttpPath true
+git config --local --replace-all credential.https://github.com.helper ''
+git config --local --add credential.https://github.com.helper '!~/.local/bin/workspace-github credential'
+```
+
+Worktree используют общую конфигурацию этой рабочей копии. Для PR и API
+запускай `workspace-github gh ...` из каталога репозитория. Для полного
+прогона Mac передаёт SHA и результат через SSH. VM выпускает токен установки
+на один репозиторий и публикует статус. Ошибка публикации для коммита на
+GitHub завершает прогон ошибкой. Приёмка — статусы pending и success одного
+SHA от приложения в API GitHub и зелёный полный прогон этого SHA.

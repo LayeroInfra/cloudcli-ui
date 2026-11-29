@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Use the Workspace GitHub App installation on the VM."""
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+REPO = "LayeroInfra/cloudcli-ui"
+CONFIG = Path.home() / ".config/layero-workspace/github-app"
+CONTEXT = "workspace/checks"
+
+
+def encoded(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def api(path, token, data=None):
+    request = Request("https://api.github.com" + path,
+                      data=json.dumps(data).encode() if data is not None else None,
+                      headers={"Authorization": "Bearer " + token,
+                               "Accept": "application/vnd.github+json",
+                               "User-Agent": "Layero-Workspace-CI"})
+    with urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def installation_token(permissions):
+    now = int(time.time())
+    claims = {"iat": now - 60, "exp": now + 480, "iss": (CONFIG / "app-id").read_text().strip()}
+    unsigned = encoded(b'{"alg":"RS256","typ":"JWT"}') + b"." + encoded(json.dumps(claims).encode())
+    signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(CONFIG / "private.pem")],
+                               input=unsigned, capture_output=True, check=True).stdout
+    jwt = (unsigned + b"." + encoded(signature)).decode()
+    installation = api(f"/repos/{REPO}/installation", jwt)
+    if installation["account"]["login"].lower() != "layeroinfra":
+        raise ValueError("unexpected GitHub installation")
+    scope = {"repositories": [REPO.split("/")[1]], "permissions": permissions}
+    return api(f"/app/installations/{installation['id']}/access_tokens", jwt, scope)["token"]
+
+
+def main(args):
+    if args == ["credential", "get"]:
+        fields = dict(line.rstrip("\n").split("=", 1) for line in sys.stdin if "=" in line)
+        if (fields.get("protocol"), fields.get("host"), fields.get("path", "").removesuffix(".git").lower()) != (
+                "https", "github.com", REPO.lower()):
+            return
+        token = installation_token({"contents": "write", "workflows": "write"})
+        print("username=x-access-token\npassword=" + token)
+    elif args in (["credential", "store"], ["credential", "erase"]):
+        return
+    elif args and args[0] == "gh":
+        token = installation_token(dict.fromkeys(("contents", "workflows", "pull_requests", "statuses"), "write"))
+        program = shutil.which("gh") or str(Path.home() / ".local/bin/gh")
+        os.execve(program, [program, *args[1:]], dict(os.environ, GH_TOKEN=token, GH_HOST="github.com"))
+    elif args == ["status"]:
+        payload = json.load(sys.stdin)
+        sha, state = payload["sha"], payload["state"]
+        if not re.fullmatch("[0-9a-f]{40}", sha) or payload["repo"] != REPO:
+            raise ValueError("invalid status target")
+        if state == "is-green":
+            token = installation_token({"statuses": "read"})
+            combined = api(f"/repos/{REPO}/commits/{sha}/status?per_page=100", token)
+            sys.exit(0 if any(item["context"] == CONTEXT and item["state"] == "success"
+                              for item in combined["statuses"]) else 1)
+        if state not in ("pending", "success", "failure", "error"):
+            raise ValueError("invalid status state")
+        token = installation_token({"contents": "read", "statuses": "write"})
+        # A VM-only commit can still run checks and a stage before its first push.
+        try:
+            api(f"/repos/{REPO}/commits/{sha}", token)
+        except HTTPError as error:
+            if error.code == 422 and json.load(error).get("message") == f"No commit found for SHA: {sha}":
+                print(f"GitHub: {sha[:12]} is not published; skipped commit status")
+                return
+            raise
+        result = api(f"/repos/{REPO}/statuses/{sha}", token,
+                     {"context": CONTEXT, "state": state, "description": payload["description"]})
+        print(f"GitHub: {CONTEXT} {state} on {sha[:12]} by {result['creator']['login']}")
+    else:
+        sys.exit("usage: workspace-github gh ... | credential get|store|erase | status")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except HTTPError as error:
+        sys.exit(f"GitHub API returned HTTP {error.code} for {error.url.split('?')[0]}")
+    except (URLError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"Workspace GitHub App: {type(error).__name__}. Check the VM key, installation and repository access.")
