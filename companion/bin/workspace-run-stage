@@ -52,7 +52,7 @@ npm run build
 ASSET="$(grep -o 'assets/index-[^"]*\.js' dist/index.html | head -n1)"
 [ -n "$ASSET" ] || { echo "no index asset in dist/index.html" >&2; exit 1; }
 printf '%s\n%s\n%s\n' "$VM_SHA" "$ASSET" "$VM_REF" > SHIPPED_FROM
-printf '%s\n' "${WORKSPACE_STAGE_SESSION_KEY:-}" >> SHIPPED_FROM
+printf '%s\n' "${WORKSPACE_STAGE_SESSION_KEY:-}" "$JOB_OWNER" >> SHIPPED_FROM
 
 # node_modules for this lockfile on the VM: present, or built here in Docker.
 vm_deps_ensure "$DIR"
