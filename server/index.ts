@@ -56,6 +56,7 @@ import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
+import { createWorkspaceAccessGuard } from './modules/workspace-access/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
@@ -206,7 +207,9 @@ function createBodyParsers(limit: string) {
 // Bodies are parsed only after a route's auth check, so an unauthenticated
 // client cannot make the server buffer and parse a 50 MB payload. Routes that
 // check credentials themselves get a small cap instead.
-const parseAuthenticatedBody = createBodyParsers('50mb');
+// Every authenticated router also gets the access guard (phase 1.2): it runs
+// after the body is parsed, so ids in JSON bodies are checked too.
+const parseAuthenticatedBody = [...createBodyParsers('50mb'), createWorkspaceAccessGuard()];
 const parsePublicBody = createBodyParsers('1mb');
 
 // Public health check endpoint (no authentication required)

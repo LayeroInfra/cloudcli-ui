@@ -195,6 +195,7 @@ test('migration keeps historic projects and sessions and gives each session its 
 
     assert.deepEqual(projectsDb.getProjectById('p-demo'), {
       project_id: 'p-demo', project_path: '/workspace/demo', custom_project_name: 'Demo app', isStarred: 1, isArchived: 0,
+      visibility: 'common', owner_user_id: null,
     });
     assert.equal(projectsDb.getProjectById('p-docs')?.isArchived, 1);
 

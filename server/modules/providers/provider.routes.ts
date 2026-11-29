@@ -927,8 +927,8 @@ router.post(
 
 router.get(
   '/sessions/running',
-  asyncHandler(async (_req: Request, res: Response) => {
-    const sessions = await sessionsService.listRunningSessions();
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessions = await sessionsService.listRunningSessions(readPinUserId(req));
     res.json(createApiSuccessResponse({ sessions }));
   }),
 );
@@ -938,15 +938,15 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const limit = parseBoundedIntegerQuery(req.query.limit, 'limit', 40, 1, 100);
     const offset = parseBoundedIntegerQuery(req.query.offset, 'offset', 0, 0);
-    const page = sessionsService.listRecentSessions(limit, offset);
+    const page = sessionsService.listRecentSessions(limit, offset, readPinUserId(req));
     res.json(createApiSuccessResponse(page));
   }),
 );
 
 router.get(
   '/sessions/archived',
-  asyncHandler(async (_req: Request, res: Response) => {
-    const sessions = sessionsService.listArchivedSessions();
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessions = sessionsService.listArchivedSessions(readPinUserId(req));
     res.json(createApiSuccessResponse({ sessions }));
   }),
 );
@@ -1130,6 +1130,7 @@ router.get('/search/sessions', asyncHandler(async (req: Request, res: Response) 
     await sessionConversationsSearchService.search({
       query,
       limit,
+      viewerUserId: readPinUserId(req),
       signal: abortController.signal,
       onTitleResults: (titleResults) => {
         if (!closed) {

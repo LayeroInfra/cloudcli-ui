@@ -3,8 +3,8 @@ import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { sessionSynchronizerService } from '@/modules/providers/index.js';
-import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
-import type { RealtimeClientConnection, SessionForkAncestor } from '@/shared/types.js';
+import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import type { ProjectVisibility, SessionForkAncestor } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
 type SessionSummary = {
@@ -32,6 +32,10 @@ export type ProjectListItem = {
   displayName: string;
   fullPath: string;
   isStarred: boolean;
+  /** Who sees the project: 'common' (everyone) or 'private' (its owner). */
+  visibility: ProjectVisibility;
+  /** The user who added it, or null; the client offers the visibility switch to this user only. */
+  ownerUserId: number | null;
   sessions: SessionSummary[];
   sessionMeta: {
     hasMore: boolean;
@@ -51,6 +55,8 @@ type ProgressUpdate = {
 };
 
 type GetProjectsWithSessionsOptions = {
+  /** The signed-in user: only projects visible to them are listed. */
+  viewerUserId?: number;
   skipSynchronization?: boolean;
   sessionsLimit?: number;
   sessionsOffset?: number;
@@ -168,17 +174,18 @@ function readProjectSessionsPage(
 
 // Broadcast progress to all connected WebSocket clients.
 // Uses the unified `kind` envelope like every other websocket frame.
-function broadcastProgress(progress: ProgressUpdate) {
+// Sent only to the requesting user's connections when there is one: the
+// progress names project paths, and the listing is that user's.
+function broadcastProgress(progress: ProgressUpdate, viewerUserId?: number) {
   const message = JSON.stringify({
     kind: 'loading_progress',
     ...progress,
   });
 
-  connectedClients.forEach((client: RealtimeClientConnection) => {
-    if (client.readyState === WS_OPEN_STATE) {
-      client.send(message);
-    }
-  });
+  broadcastToConnectedClients(
+    message,
+    viewerUserId === undefined ? undefined : (userId) => userId === viewerUserId,
+  );
 }
 
 /**
@@ -191,12 +198,7 @@ export async function getProjectsWithSessions(
     await sessionSynchronizerService.synchronizeSessions();
   }
 
-  const projectRows = projectsDb.getProjectPaths() as Array<{
-    project_id: string;
-    project_path: string;
-    custom_project_name?: string | null;
-    isStarred?: number;
-  }>;
+  const projectRows = projectsDb.getProjectPaths(options.viewerUserId);
   const totalProjects = projectRows.length;
   const projects: ProjectListItem[] = [];
   let processedProjects = 0;
@@ -212,7 +214,7 @@ export async function getProjectsWithSessions(
       current: processedProjects,
       total: totalProjects,
       currentProject: projectPath,
-    });
+    }, options.viewerUserId);
 
     const displayName =
       row.custom_project_name && row.custom_project_name.trim().length > 0
@@ -230,6 +232,8 @@ export async function getProjectsWithSessions(
       displayName,
       fullPath: projectPath,
       isStarred: Boolean(row.isStarred),
+      visibility: row.visibility,
+      ownerUserId: row.owner_user_id,
       sessions: sessionsPage.sessions,
       sessionMeta: {
         hasMore: sessionsPage.hasMore,
@@ -242,7 +246,7 @@ export async function getProjectsWithSessions(
     phase: 'complete',
     current: totalProjects,
     total: totalProjects,
-  });
+  }, options.viewerUserId);
 
   return projects;
 }
@@ -253,18 +257,13 @@ export async function getProjectsWithSessions(
  * conversation history in the archive view regardless of each session's flag.
  */
 export async function getArchivedProjectsWithSessions(
-  options: Pick<GetProjectsWithSessionsOptions, 'skipSynchronization'> = {},
+  options: Pick<GetProjectsWithSessionsOptions, 'skipSynchronization' | 'viewerUserId'> = {},
 ): Promise<ArchivedProjectListItem[]> {
   if (!options.skipSynchronization) {
     await sessionSynchronizerService.synchronizeSessions();
   }
 
-  const projectRows = projectsDb.getArchivedProjectPaths() as Array<{
-    project_id: string;
-    project_path: string;
-    custom_project_name?: string | null;
-    isStarred?: number;
-  }>;
+  const projectRows = projectsDb.getArchivedProjectPaths(options.viewerUserId);
 
   const archivedProjects: ArchivedProjectListItem[] = [];
 
@@ -282,6 +281,8 @@ export async function getArchivedProjectsWithSessions(
       displayName,
       fullPath: row.project_path,
       isStarred: Boolean(row.isStarred),
+      visibility: row.visibility,
+      ownerUserId: row.owner_user_id,
       isArchived: true,
       sessions: sessionsPage.sessions,
       sessionMeta: {

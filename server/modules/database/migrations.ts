@@ -594,6 +594,20 @@ const separateProjectsFromPaths = (db: Database): void => {
 };
 
 /**
+ * Phase 1.2: project owner and visibility.
+ *
+ * Purely additive. Every existing project becomes 'common' (visible to all,
+ * as every project was before) with no owner: who created it was never
+ * recorded, so nobody can make it private. Runs after the rebuild above,
+ * whose CREATE copies the new columns' defaults for a rebuilt table.
+ */
+const addProjectVisibilityColumns = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'projects').map((column) => column.name);
+  addColumnToTableIfNotExists(db, 'projects', columnNames, 'visibility', "TEXT NOT NULL DEFAULT 'common'");
+  addColumnToTableIfNotExists(db, 'projects', columnNames, 'owner_user_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+};
+
+/**
  * Gives every session path a project and every session a project id.
  *
  * Only a path with no project at all gets a new one; a path that already has
@@ -676,6 +690,7 @@ export const runMigrations = (db: Database) => {
     addSessionEffortColumn(db);
     addForkedFromSessionIdColumn(db);
     separateProjectsFromPaths(db);
+    addProjectVisibilityColumns(db);
     // Create after legacy session-table repairs so the foreign key names the canonical app id.
     db.exec(SESSION_PINS_TABLE_SCHEMA_SQL);
     ensureProjectsForSessionPaths(db);

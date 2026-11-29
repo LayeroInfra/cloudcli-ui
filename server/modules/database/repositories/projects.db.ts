@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { getConnection } from '@/modules/database/connection.js';
-import type { CreateProjectPathResult, ProjectRepositoryRow } from '@/shared/types.js';
+import type { CreateProjectPathResult, ProjectRepositoryRow, ProjectVisibility } from '@/shared/types.js';
 import { normalizeProjectPath } from '@/shared/utils.js';
 
 function normalizeProjectDisplayName(projectPath: string, customProjectName: string | null): string {
@@ -15,7 +15,16 @@ function normalizeProjectDisplayName(projectPath: string, customProjectName: str
     return directoryName || projectPath;
 }
 
-const PROJECT_COLUMNS = 'project_id, project_path, custom_project_name, isStarred, isArchived';
+const PROJECT_COLUMNS = 'project_id, project_path, custom_project_name, isStarred, isArchived, visibility, owner_user_id';
+
+/**
+ * SQL condition: the `projects` row (aliased `projects`, possibly NULL from a
+ * LEFT JOIN) is visible to the user bound as its single parameter. A session
+ * without a project stays visible. Used by the projects and sessions
+ * repositories for every per-user listing.
+ */
+export const PROJECT_VISIBLE_TO_VIEWER_SQL =
+    "(projects.project_id IS NULL OR projects.visibility <> 'private' OR projects.owner_user_id = ?)";
 
 /**
  * Picks the home project of a path: the earliest registered active project,
@@ -63,18 +72,32 @@ export const projectsDb = {
      * projects. Used by the projects module when a person adds a project: two
      * projects over one directory keep separate names and chat lists.
      */
-    createProject(projectPath: string, customProjectName: string | null = null): ProjectRepositoryRow {
+    createProject(
+        projectPath: string,
+        customProjectName: string | null = null,
+        options: { ownerUserId?: number | null; visibility?: ProjectVisibility } = {},
+    ): ProjectRepositoryRow {
         const db = getConnection();
         const normalizedProjectPath = normalizeProjectPath(projectPath);
+        const ownerUserId = options.ownerUserId ?? null;
+        // Only an owned project can be private: nobody could ever see an ownerless private one.
+        const visibility: ProjectVisibility = options.visibility === 'private' && ownerUserId !== null ? 'private' : 'common';
         return db.prepare(`
-            INSERT INTO projects (project_id, project_path, custom_project_name, isStarred, isArchived)
-            VALUES (?, ?, ?, 0, 0)
+            INSERT INTO projects (project_id, project_path, custom_project_name, isStarred, isArchived, visibility, owner_user_id)
+            VALUES (?, ?, ?, 0, 0, ?, ?)
             RETURNING ${PROJECT_COLUMNS}
         `).get(
             randomUUID(),
             normalizedProjectPath,
             normalizeProjectDisplayName(normalizedProjectPath, customProjectName),
+            visibility,
+            ownerUserId,
         ) as ProjectRepositoryRow;
+    },
+
+    /** Sets a project's visibility. The projects module checks ownership before calling it. */
+    updateProjectVisibilityById(projectId: string, visibility: ProjectVisibility): void {
+        getConnection().prepare('UPDATE projects SET visibility = ? WHERE project_id = ?').run(visibility, projectId);
     },
 
     /** The home project of a path (see `HOME_PROJECT_SQL`), or null when the path has none. */
@@ -103,7 +126,7 @@ export const projectsDb = {
     getProjectById(projectId: string): ProjectRepositoryRow | null {
         const db = getConnection();
         const row = db.prepare(`
-            SELECT project_id, project_path, custom_project_name, isStarred, isArchived
+            SELECT ${PROJECT_COLUMNS}
             FROM projects
             WHERE project_id = ?
         `).get(projectId) as ProjectRepositoryRow | undefined;
@@ -130,28 +153,34 @@ export const projectsDb = {
         return row?.project_path ?? null;
     },
 
-    getProjectPaths(): ProjectRepositoryRow[] {
+    /**
+     * Active projects. With `viewerUserId`, only those that user may see;
+     * without it every project (internal callers and tests).
+     */
+    getProjectPaths(viewerUserId?: number): ProjectRepositoryRow[] {
         const db = getConnection();
+        const filtered = viewerUserId !== undefined;
         return db.prepare(`
             SELECT ${PROJECT_COLUMNS}
             FROM projects
-            WHERE isArchived = 0
+            WHERE isArchived = 0 ${filtered ? `AND ${PROJECT_VISIBLE_TO_VIEWER_SQL}` : ''}
             ORDER BY rowid
-        `).all() as ProjectRepositoryRow[];
+        `).all(...(filtered ? [viewerUserId] : [])) as ProjectRepositoryRow[];
     },
 
     /**
      * Archived rows are queried separately so archive-focused UIs can present
      * hidden workspaces without reintroducing them into the active sidebar list.
      */
-    getArchivedProjectPaths(): ProjectRepositoryRow[] {
+    getArchivedProjectPaths(viewerUserId?: number): ProjectRepositoryRow[] {
         const db = getConnection();
+        const filtered = viewerUserId !== undefined;
         return db.prepare(`
             SELECT ${PROJECT_COLUMNS}
             FROM projects
-            WHERE isArchived = 1
+            WHERE isArchived = 1 ${filtered ? `AND ${PROJECT_VISIBLE_TO_VIEWER_SQL}` : ''}
             ORDER BY rowid
-        `).all() as ProjectRepositoryRow[];
+        `).all(...(filtered ? [viewerUserId] : [])) as ProjectRepositoryRow[];
     },
 
     /** Renames the home project of a path, registering one if the path has none. Test setup uses it. */

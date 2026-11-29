@@ -49,7 +49,8 @@ type CloneProjectDependencies = {
     clonePath: string,
     environment: NodeJS.ProcessEnv,
   ) => GitCloneProcess;
-  registerProject: (projectPath: string, customName: string) => Promise<{ project: Record<string, unknown> }>;
+  /** Registers the clone as a new project owned by the user who cloned it. */
+  registerProject: (projectPath: string, customName: string, ownerUserId: number | null) => Promise<{ project: Record<string, unknown> }>;
   logError: (message: string, error: unknown) => void;
 };
 
@@ -164,10 +165,12 @@ const defaultDependencies: CloneProjectDependencies = {
   registerProject: async (
     projectPath: string,
     customName: string,
+    ownerUserId: number | null,
   ): Promise<{ project: Record<string, unknown> }> =>
     createProject({
       projectPath,
       customName,
+      ownerUserId,
     }) as Promise<{ project: Record<string, unknown> }>,
   logError: (message: string, error: unknown): void => {
     console.error(message, error);
@@ -329,7 +332,10 @@ export async function startCloneProject(
     gitProcess.on('close', async (code) => {
       if (code === 0) {
         try {
-          const createdProject = await dependencies.registerProject(clonePath, repoName);
+          const ownerUserId = typeof input.userId === 'number'
+            ? input.userId
+            : (/^\d+$/.test(String(input.userId)) ? Number(input.userId) : null);
+          const createdProject = await dependencies.registerProject(clonePath, repoName, ownerUserId);
           handlers.onComplete({
             project: createdProject.project,
             message: 'Repository cloned successfully',

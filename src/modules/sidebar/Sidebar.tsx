@@ -7,6 +7,7 @@ import { useUiPreferences, useSetUiPreference } from '@/shared/context/UiPrefere
 import { useSidebarController } from '@/modules/sidebar/hooks/useSidebarController';
 import { useTaskMaster, useTasksSettings } from '@/modules/task-master';
 import { usePaletteOps } from '@/modules/command-palette';
+import { useAuth } from '@/modules/auth';
 import { useBackgroundSessionIdSet, useBusySessionIdSet } from '@/shared/context/SessionProtectionContext';
 import type { LLMProvider, LoadingProgress, MCPServerStatus, Project, ProjectSession, SettingsMainTab, SidebarProjectListProps } from '@/shared/types';
 import SidebarCollapsed from '@/modules/sidebar/SidebarCollapsed';
@@ -64,6 +65,9 @@ function Sidebar({
   isMobile,
 }: SidebarProps) {
   const { t } = useTranslation(['sidebar', 'common']);
+  const { user } = useAuth();
+  // The server sends a numeric user id; the visibility switch compares it with project.ownerUserId.
+  const currentUserId = typeof user?.id === 'number' ? user.id : (user?.id !== undefined && /^\d+$/.test(String(user.id)) ? Number(user.id) : null);
   const { isPWA } = useDeviceSettings({ trackMobile: false });
   const { restartRequired, latestVersion, currentVersion, releaseInfo, installMode } = useVersionCheck(
     'siteboon',
@@ -122,6 +126,7 @@ getProjectSessions,
     updateRenameDraft,
     cancelRename,
     saveProjectName,
+    setProjectVisibility,
     showDeleteSessionConfirmation,
     archiveSession,
     confirmDeleteSession,
@@ -219,6 +224,8 @@ onRenameDraftChange: updateRenameDraft,
     onCancelEditingProject: cancelRename,
     onSaveProjectName: handleSaveProjectName,
     onDeleteProject: requestProjectDelete,
+    currentUserId,
+    onSetProjectVisibility: setProjectVisibility,
     onSessionSelect: handleSessionClick,
     onArchiveSession: archiveSession,
     onDeleteSession: showDeleteSessionConfirmation,

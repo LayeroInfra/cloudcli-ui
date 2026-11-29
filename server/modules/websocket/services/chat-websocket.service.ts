@@ -12,7 +12,8 @@ import {
   sideQuestionsService,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
-import { connectedClients, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
+import { connectedClients, setConnectionUserId, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
+import { canViewSession } from '@/modules/workspace-access/index.js';
 import { resolveWorkspaceIdentityEnv } from '@/modules/websocket/services/workspace-identity.service.js';
 import {
   getGlobalImageAssetsDir,
@@ -926,6 +927,10 @@ export function handleChatConnection(
   connectedClients.add(ws);
 
   const userId = readRequestUserId(request);
+  const viewerUserId = typeof userId === 'number'
+    ? userId
+    : (typeof userId === 'string' && /^\d+$/.test(userId) ? Number(userId) : null);
+  setConnectionUserId(ws, viewerUserId);
 
   ws.on('message', async (rawMessage) => {
     try {
@@ -936,6 +941,18 @@ export function handleChatConnection(
 
       const data = parsed as AnyRecord;
       const messageType = typeof data.type === 'string' ? data.type : '';
+
+      // Every chat frame names its session. One the user may not see is
+      // answered exactly like a session that does not exist (phase 1.2).
+      const frameSessionId = readRequiredSessionId(data);
+      if (frameSessionId && viewerUserId !== null) {
+        const session = sessionsDb.getSessionById(frameSessionId)
+          ?? sessionsDb.getSessionByProviderSessionId(frameSessionId);
+        if (session && !canViewSession(viewerUserId, session)) {
+          sendProtocolError(ws, 'SESSION_NOT_FOUND', `Session "${frameSessionId}" was not found.`, frameSessionId);
+          return;
+        }
+      }
 
       switch (messageType) {
         case 'chat.edit-send':

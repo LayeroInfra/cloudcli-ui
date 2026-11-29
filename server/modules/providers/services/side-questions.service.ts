@@ -1,4 +1,5 @@
-import { broadcastToConnectedClients } from '@/modules/websocket/index.js';
+import { broadcastToConnectedClients, type BroadcastAudience } from '@/modules/websocket/index.js';
+import { canViewProject, findProjectOfSessionId } from '@/modules/workspace-access/index.js';
 
 import type {
   InMemorySideQuestionsStore,
@@ -55,7 +56,18 @@ export const MAX_CONCURRENT_SIDE_QUESTIONS_PER_SESSION = 3;
  * assert on the events without a real websocket.
  */
 function broadcastSideQuestionEvent(event: SideQuestionEvent): void {
-  broadcastToConnectedClients(JSON.stringify(event));
+  // A side question carries the session's content: only users who can see
+  // the session's project receive it.
+  let audience: BroadcastAudience | undefined;
+  try {
+    const project = findProjectOfSessionId(event.sessionId);
+    audience = project ? (userId) => canViewProject(userId, project) : undefined;
+  } catch (error) {
+    // Without knowing the project nobody is sure to be allowed: send nothing.
+    console.warn('[side-questions] Not broadcasting: session project lookup failed:', (error as Error).message);
+    return;
+  }
+  broadcastToConnectedClients(JSON.stringify(event), audience);
 }
 
 /**

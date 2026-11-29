@@ -238,6 +238,8 @@ export const api = {
     get(`/api/projects/${encodeURIComponent(projectId)}/taskmaster`),
   renameProject: (projectId: string, displayName: string) =>
     put(`/api/projects/${projectId}/rename`, { displayName }),
+  setProjectVisibility: (projectId: string, visibility: 'common' | 'private') =>
+    put(`/api/projects/${encodeURIComponent(projectId)}/visibility`, { visibility }),
   restoreProject: (projectId: string) =>
     post(`/api/projects/${encodeURIComponent(projectId)}/restore`),
   // `hardDelete` => server `?force=true` (remove DB row + Claude *.jsonl + sessions rows for path).

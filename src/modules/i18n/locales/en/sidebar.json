@@ -9,6 +9,10 @@
   },
   "projects": {
     "title": "Projects",
+    "makePrivate": "Make private",
+    "makeCommon": "Share with everyone",
+    "privateHint": "Private: only you see this project and its chats",
+    "visibilityError": "Could not change who sees this project.",
     "newProject": "New Project",
     "deleteProject": "Remove Project",
     "renameProject": "Rename Project",

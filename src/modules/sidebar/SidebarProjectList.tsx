@@ -36,6 +36,8 @@ export default function SidebarProjectList({
   onCancelEditingProject,
   onSaveProjectName,
   onDeleteProject,
+  currentUserId,
+  onSetProjectVisibility,
   onSessionSelect,
   onArchiveSession,
   onDeleteSession,
@@ -118,6 +120,8 @@ export default function SidebarProjectList({
                 onCancelEditingProject={onCancelEditingProject}
                 onSaveProjectName={onSaveProjectName}
                 onDeleteProject={onDeleteProject}
+                canChangeVisibility={currentUserId !== null && project.ownerUserId === currentUserId}
+                onSetProjectVisibility={onSetProjectVisibility}
                 onSessionSelect={onSessionSelect}
                 onArchiveSession={onArchiveSession}
                 onDeleteSession={onDeleteSession}

@@ -1,10 +1,10 @@
 import { memo, useEffect, useRef } from 'react';
-import { CheckSquare, ChevronRight, Edit3, Plus, Settings, Trash2 } from 'lucide-react';
+import { CheckSquare, ChevronRight, Edit3, Lock, Plus, Settings, Trash2, Users } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
 import { cn } from '@/shared/utils';
-import type { LLMProvider, MCPServerStatus, Project, ProjectSession, SessionWithProvider, SidebarSessionSelection } from '@/shared/types';
+import type { LLMProvider, MCPServerStatus, Project, ProjectSession, ProjectVisibility, SessionWithProvider, SidebarSessionSelection } from '@/shared/types';
 import { getTaskIndicatorStatus } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import TaskIndicator from '@/modules/sidebar/TaskIndicator';
 import SidebarProjectSessions from '@/modules/sidebar/SidebarProjectSessions';
@@ -36,6 +36,9 @@ type SidebarProjectItemProps = {
   onCancelEditingProject: () => void;
   onSaveProjectName: (projectId: string, nextName: string) => void;
   onDeleteProject: (project: Project) => void;
+  /** True on the signed-in user's own projects: only the owner decides who sees one. */
+  canChangeVisibility: boolean;
+  onSetProjectVisibility: (project: Project, visibility: ProjectVisibility) => void;
   onSessionSelect: (session: SessionWithProvider, projectName: string) => void;
   onArchiveSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
@@ -87,6 +90,8 @@ function SidebarProjectItem({
   onCancelEditingProject,
   onSaveProjectName,
   onDeleteProject,
+  canChangeVisibility,
+  onSetProjectVisibility,
   onSessionSelect,
   onArchiveSession,
   onDeleteSession,
@@ -151,6 +156,7 @@ function SidebarProjectItem({
   };
 
   const canSelectSessions = initialSessionsLoaded && sessions.length > 0;
+  const isPrivate = project.visibility === 'private';
   const startNewSession = () => {
     if (selectedProject?.projectId !== project.projectId) onProjectSelect(project);
     if (!isExpanded) toggleProject();
@@ -209,6 +215,16 @@ function SidebarProjectItem({
             <span className={cn('min-w-0 flex-1 truncate text-sm text-foreground', isSelected && 'font-medium')}>
               {project.displayName}
             </span>
+            {isPrivate && (
+              <span
+                className="flex flex-shrink-0 text-muted-foreground"
+                title={t('projects.privateHint', 'Private: only you see this project and its chats')}
+                aria-label={t('projects.privateHint', 'Private: only you see this project and its chats')}
+                role="img"
+              >
+                <Lock className="h-3 w-3" aria-hidden="true" />
+              </span>
+            )}
             {tasksEnabled && <TaskIndicator status={taskStatus} size="xs" className="flex-shrink-0" />}
           </button>
         )}
@@ -256,6 +272,14 @@ function SidebarProjectItem({
                   icon: Edit3,
                   onSelect: () => onStartEditingProject(project),
                 },
+                ...(canChangeVisibility ? [{
+                  key: 'visibility',
+                  label: isPrivate
+                    ? t('projects.makeCommon', 'Share with everyone')
+                    : t('projects.makePrivate', 'Make private'),
+                  icon: isPrivate ? Users : Lock,
+                  onSelect: () => onSetProjectVisibility(project, isPrivate ? 'common' : 'private'),
+                }] : []),
                 ...(canSelectSessions ? [{
                   key: 'select',
                   label: t('sessions.select'),
