@@ -1,5 +1,5 @@
 import { getConnection } from '@/modules/database/connection.js';
-import { PROJECT_VISIBLE_TO_VIEWER_SQL, projectsDb } from '@/modules/database/repositories/projects.db.js';
+import { SESSION_VISIBLE_TO_VIEWER_SQL, projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
@@ -716,9 +716,9 @@ export const sessionsDb = {
     const visibilityClause = `
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
-      ${filtered ? `AND ${PROJECT_VISIBLE_TO_VIEWER_SQL}` : ''}
+      ${filtered ? `AND ${SESSION_VISIBLE_TO_VIEWER_SQL}` : ''}
     `;
-    const viewerParams = filtered ? [viewerUserId] : [];
+    const viewerParams = filtered ? [viewerUserId, viewerUserId] : [];
     const rows = db
       .prepare(
         `SELECT sessions.*
@@ -757,10 +757,10 @@ export const sessionsDb = {
         `SELECT ${SESSION_ROW_COLUMNS.split(', ').map((column) => `sessions.${column}`).join(', ')}
          FROM sessions
          LEFT JOIN projects ON projects.project_id = sessions.project_id
-         WHERE sessions.isArchived = 1 ${filtered ? `AND ${PROJECT_VISIBLE_TO_VIEWER_SQL}` : ''}
+         WHERE sessions.isArchived = 1 ${filtered ? `AND ${SESSION_VISIBLE_TO_VIEWER_SQL}` : ''}
          ORDER BY datetime(COALESCE(sessions.updated_at, sessions.created_at)) DESC, sessions.session_id DESC`
       )
-      .all(...(filtered ? [viewerUserId] : [])) as SessionRow[];
+      .all(...(filtered ? [viewerUserId, viewerUserId] : [])) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },

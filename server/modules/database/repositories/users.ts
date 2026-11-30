@@ -90,6 +90,13 @@ export const userDb = {
   },
 
   /** Returns the first active user. Used for single-user mode lookups. */
+  /** Active users by name, for the workspace-access module's share dialog. Ids and names only. */
+  listActiveUsers(): Array<Pick<UserRow, 'id' | 'username'>> {
+    return getConnection()
+      .prepare('SELECT id, username FROM users WHERE is_active = 1 ORDER BY username')
+      .all() as Array<Pick<UserRow, 'id' | 'username'>>;
+  },
+
   getFirstUser(): UserPublicRow | undefined {
     const db = getConnection();
     return db

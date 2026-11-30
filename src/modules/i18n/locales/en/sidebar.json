@@ -58,7 +58,17 @@
     "rename": "Rename session",
     "fork": "Fork session",
     "forkDescription": "Continue from a copy, leaving this one untouched.",
-    "delete": "Delete session"
+    "delete": "Delete session",
+    "share": {
+      "action": "Share chat…",
+      "actionDescription": "Give someone this chat without the rest of the project.",
+      "title": "Share chat",
+      "common": "This project is common: everyone already sees this chat.",
+      "private": "People you add see and work in this chat only, not the rest of the project.",
+      "noUsers": "There is nobody else in this Workspace yet.",
+      "readOnly": "This chat was shared with you; only someone who sees its project changes who has it.",
+      "error": "Could not load or change who has this chat."
+    }
   },
   "tooltips": {
     "viewEnvironments": "View Environments",

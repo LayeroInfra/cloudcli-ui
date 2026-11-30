@@ -56,7 +56,7 @@ import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
-import { createWorkspaceAccessGuard } from './modules/workspace-access/index.js';
+import { createWorkspaceAccessGuard, createWorkspaceAccessRouter } from './modules/workspace-access/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
@@ -286,6 +286,9 @@ app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, sc
 app.use('/api/workspace/builds', authenticateToken, parseAuthenticatedBody, workspaceBuildsRoutes);
 // Claude's auto-memory and the global CLAUDE.md, shared by everyone on this workspace.
 app.use('/api/workspace/memory', authenticateToken, parseAuthenticatedBody, agentMemoryRoutes);
+
+// Sharing single chats (phase 1.3); the guard in parseAuthenticatedBody hides sessions the caller cannot see.
+app.use('/api/workspace/access', authenticateToken, parseAuthenticatedBody, createWorkspaceAccessRouter());
 
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);

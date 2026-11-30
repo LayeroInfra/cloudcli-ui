@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Check, Edit2, GitBranch, Pin, Settings, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Edit2, GitBranch, Pin, Settings, Share2, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
@@ -9,6 +9,7 @@ import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabiliti
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
 import { PROVIDER_LABELS } from '@/modules/sidebar/utils/sidebarProjectFormatting';
 import { useSessionPins } from '@/modules/sidebar/hooks/useSessionPins';
+import ShareSessionDialog from '@/modules/sidebar/ShareSessionDialog';
 
 type SessionOptionsProps = {
   sessionId: string;
@@ -65,6 +66,7 @@ export default function SessionOptions({
   t,
 }: SessionOptionsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [isShareOpen, setShareOpen] = useState(false);
   const pins = useSessionPins();
   const isPinned = Boolean(pins?.pinnedIds.has(sessionId));
   const showRename = isEditing;
@@ -192,6 +194,13 @@ export default function SessionOptions({
               loading: pins.pendingSessionId === sessionId,
               onSelect: () => void pins.setPinned(sessionId, !isPinned),
             }] : []),
+            {
+              key: 'share',
+              label: t('sessions.share.action', 'Share chat…'),
+              description: t('sessions.share.actionDescription', 'Give someone this chat without the rest of the project.'),
+              icon: Share2,
+              onSelect: () => setShareOpen(true),
+            },
             ...(canFork && onFork ? [{
               key: 'fork',
               label: t('sessions.fork', 'Fork session'),
@@ -209,6 +218,15 @@ export default function SessionOptions({
             }] : []),
           ]}
         />
+        {isShareOpen && (
+          <ShareSessionDialog
+            sessionId={sessionId}
+            sessionName={sessionName}
+            open={isShareOpen}
+            onOpenChange={setShareOpen}
+            t={t}
+          />
+        )}
         </>
       )}
     </div>

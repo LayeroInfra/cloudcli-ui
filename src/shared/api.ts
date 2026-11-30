@@ -238,6 +238,11 @@ export const api = {
     get(`/api/projects/${encodeURIComponent(projectId)}/taskmaster`),
   renameProject: (projectId: string, displayName: string) =>
     put(`/api/projects/${projectId}/rename`, { displayName }),
+  // Phase 1.3: who a single chat is shared with, and sharing it or not with one user.
+  sessionShares: (sessionId: string) =>
+    get(`/api/workspace/access/sessions/${encodeURIComponent(sessionId)}/shares`),
+  setSessionShared: (sessionId: string, userId: number, shared: boolean) =>
+    (shared ? put : del)(`/api/workspace/access/sessions/${encodeURIComponent(sessionId)}/shares/${userId}`),
   setProjectVisibility: (projectId: string, visibility: 'common' | 'private') =>
     put(`/api/projects/${encodeURIComponent(projectId)}/visibility`, { visibility }),
   restoreProject: (projectId: string) =>
