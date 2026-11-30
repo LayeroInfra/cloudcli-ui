@@ -22,6 +22,9 @@ export { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 export { sessionPinsDb } from '@/modules/database/repositories/session-pins.db.js';
 // sessionSharesDb: used by the workspace-access module to share single chats (phase 1.3).
 export { sessionSharesDb } from '@/modules/database/repositories/session-shares.db.js';
+// sessionTurnsDb: written by the websocket run registry, read by providers to attribute user messages (phase 1.4).
+export { sessionTurnsDb } from '@/modules/database/repositories/session-turns.db.js';
+export type { SessionTurnRecord } from '@/modules/database/repositories/session-turns.db.js';
 export { userDb } from '@/modules/database/repositories/users.js';
 // userPreferencesDb: used by the User module to persist the settings that used to live in browser localStorage.
 export { userPreferencesDb } from '@/modules/database/repositories/user-preferences.db.js';

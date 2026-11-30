@@ -6,6 +6,7 @@ import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LL
 import { formatUsageLimitText, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 import { ToolRenderer, ToolErrorDisplay, SubagentPanel, WorkflowPanel, shouldHideToolResult } from '@/modules/chat/tools';
 import { LLMProviderLogo, Shimmer } from '@/shared/ui';
+import { useCurrentUserId } from '@/modules/auth';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/modules/chat/transcript/Reasoning';
 import ChatMessageImages from '@/modules/chat/transcript/ChatMessageImages';
 import ChatMessageFiles from '@/modules/chat/transcript/ChatMessageFiles';
@@ -103,6 +104,14 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
   // also pull in browser-only voice state that a document render has no
   // provider for.
   const isExporting = useIsExportingTranscript();
+  // In a chat several people work in (a shared or common one), a turn someone
+  // else sent is labelled with their name; your own turns stay unlabelled.
+  const currentUserId = useCurrentUserId();
+  const authorLabel = message.type === 'user'
+    && message.author?.username
+    && message.author.userId !== currentUserId
+    ? message.author.username
+    : null;
   const shouldShowUserCopyControl = !isExporting && message.type === 'user' && userCopyContent.trim().length > 0;
   const shouldShowAssistantCopyControl = !isExporting &&
     message.type === 'assistant' &&
@@ -182,6 +191,11 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
         /* User turn on the right: claude.ai-style attachment cards above the bubble */
         <div className="flex w-full items-end space-x-0 sm:w-auto sm:max-w-[85%] sm:space-x-3 md:max-w-md lg:max-w-lg xl:max-w-xl">
           <div className="flex min-w-0 flex-1 flex-col items-end gap-2 sm:flex-initial">
+            {authorLabel && (
+              <span className="text-[11px] text-muted-foreground" title={t('message.sentBy', { name: authorLabel, defaultValue: 'Sent by {{name}}' })}>
+                {authorLabel}
+              </span>
+            )}
             {message.images && message.images.length > 0 && (
               <ChatMessageImages
                 images={message.images}

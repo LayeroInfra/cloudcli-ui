@@ -406,6 +406,11 @@ export type SubagentInfo = {
 export type ChatMessage = {
   type: string;
   content?: string;
+  /**
+   * User turns only: who in Workspace sent it, from the server's turn journal.
+   * Absent for turns that did not go through Workspace or could not be matched.
+   */
+  author?: { userId: number | null; username: string | null; source: string };
   displayText?: string;
   timestamp: string | number | Date;
   images?: ChatImage[];
@@ -703,6 +708,8 @@ export type NormalizedMessage = {
   outputFile?: string;
   /** A workflow's `progress` only: where each agent the run spawned stands. */
   agents?: WorkflowAgentProgress[];
+  /** User turns from history: who in Workspace sent it (server turn journal, phase 1.4). */
+  author?: { userId: number | null; username: string | null; source: string };
 };
 
 /** What a background task has spent so far — tokens, tool calls and wall time — as the CLI reports it while the task runs and when it ends. */
