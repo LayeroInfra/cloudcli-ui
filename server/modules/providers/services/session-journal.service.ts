@@ -90,8 +90,17 @@ export function attributeUserMessages(
  * the rows carry no transcript anchors, so edit and fork are not offered on
  * them. Every row is marked `fromJournal`.
  */
-export function readJournalHistory(sessionId: string, provider: LLMProvider): NormalizedMessage[] {
-  const turns = sessionTurnsDb.listForSession(sessionId);
+export function readJournalHistory(
+  sessionId: string,
+  provider: LLMProvider,
+  options: { until?: string } = {},
+): NormalizedMessage[] {
+  // `until`: only turns started up to then — the part of the conversation
+  // whose transcript was lost, ahead of a newer transcript.
+  // The loss time is stored to the second (SQLite CURRENT_TIMESTAMP), turn
+  // times to the millisecond: the whole second of the loss still counts.
+  const untilMs = options.until ? Date.parse(options.until) + 999 : Number.POSITIVE_INFINITY;
+  const turns = sessionTurnsDb.listForSession(sessionId).filter((turn) => Date.parse(turn.created_at) <= untilMs);
   if (turns.length === 0) {
     return [];
   }

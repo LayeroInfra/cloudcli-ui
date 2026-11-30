@@ -129,5 +129,15 @@ test('a journaled chat whose transcript was deleted is detached and read back fr
       history.messages.map((message) => [message.role, message.content, message.fromJournal]),
       [['user', 'plan the release', true], ['assistant', 'Here is the plan.', true]],
     );
+
+    // The next turn runs on a new transcript; the lost part stays in front of it.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const newPath = path.join(transcriptDirectory, 'next.jsonl');
+    await writeFile(newPath, `${JSON.stringify({ type: 'user', uuid: 'u2', sessionId: 'next-provider', timestamp: new Date().toISOString(), message: { role: 'user', content: 'and the follow-up' } })}\n`);
+    sessionsDb.assignProviderSessionId('journaled-session', 'next-provider');
+    sessionsDb.createSession('next-provider', 'claude', PROJECT_PATH, undefined, undefined, undefined, newPath);
+    const after = await sessionsService.fetchHistory('journaled-session', { limit: null, offset: 0 });
+    assert.deepEqual(after.messages.slice(0, 2).map((message) => message.content), ['plan the release', 'Here is the plan.']);
+    assert.ok(after.messages.some((message) => message.content === 'and the follow-up' && !message.fromJournal), 'the new transcript follows the journaled part');
   });
 });

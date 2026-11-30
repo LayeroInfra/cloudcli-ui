@@ -828,6 +828,26 @@ export const sessionsService = {
       }
     }
 
+    // The session lost a transcript earlier and has run since: what came
+    // before the loss is read from the journal, ahead of the new transcript.
+    const lossTimes = sessionsDb.getTranscriptLossTimes(sessionId);
+    if (lossTimes.length > 0) {
+      const lostPart = readJournalHistory(sessionId, provider, { until: lossTimes[lossTimes.length - 1] });
+      if (lostPart.length > 0) {
+        const current = await readCurrentContextHistory(session, null, 0);
+        const messages = [...lostPart, ...attributeUserMessages(sessionId, current.messages)];
+        const { page, hasMore } = sliceTailPage(messages, requestedLimit, Math.max(0, requestedOffset));
+        return {
+          ...current,
+          messages: page,
+          total: messages.length,
+          hasMore,
+          offset: requestedOffset,
+          limit: requestedLimit,
+        };
+      }
+    }
+
     const current = await readCurrentContextHistory(session, requestedLimit, requestedOffset);
     return { ...current, messages: attributeUserMessages(sessionId, current.messages) };
   },
