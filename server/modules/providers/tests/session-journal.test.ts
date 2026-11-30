@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { SessionTurnRecord } from '@/modules/database/index.js';
-import { attributeUserMessages } from '@/modules/providers/services/session-turn-attribution.service.js';
+import { attributeUserMessages } from '@/modules/providers/services/session-journal.service.js';
 import type { NormalizedMessage } from '@/shared/types.js';
 
 const turn = (id: number, userId: number | null, username: string | null, content: string, createdAt: string): SessionTurnRecord => ({

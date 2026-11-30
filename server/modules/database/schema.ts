@@ -321,6 +321,16 @@ CREATE TABLE IF NOT EXISTS session_turns (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_session_turns_session ON session_turns(session_id, turn_id);
+
+-- Phase 1.4b: the agent's final reply texts of journaled turns, so a chat
+-- whose provider transcript is gone still reads as a conversation.
+CREATE TABLE IF NOT EXISTS session_turn_replies (
+    reply_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id INTEGER NOT NULL REFERENCES session_turns(turn_id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_turn_replies_turn ON session_turn_replies(turn_id, reply_id);
 `;
 
 /** Database initialization and migrations create the per-user session bookmarks. */

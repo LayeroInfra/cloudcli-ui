@@ -382,6 +382,18 @@ export const sessionsDb = {
   },
 
   /**
+   * Detaches a session whose transcript is gone from disk but whose
+   * conversation Workspace still holds in its journal (1.4b). Like
+   * `detachProviderSession`, but leaves `updated_at` alone: nothing happened
+   * in the conversation, so it must not jump to the top of Recent.
+   */
+  detachLostTranscript(sessionId: string): void {
+    getConnection().prepare(
+      'UPDATE sessions SET provider_session_id = NULL, jsonl_path = NULL WHERE session_id = ?',
+    ).run(sessionId);
+  },
+
+  /**
    * Detaches a session from its provider session so the next run starts a new
    * one.
    *

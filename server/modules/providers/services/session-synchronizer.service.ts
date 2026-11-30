@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { access } from 'node:fs/promises';
 
-import { scanStateDb, sessionsDb } from '@/modules/database/index.js';
+import { scanStateDb, sessionTurnsDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { LLMProvider } from '@/shared/types.js';
 
@@ -50,6 +50,15 @@ const pruneOrphanedSessions = async (): Promise<number> => {
     }
 
     if (!directoryExists) {
+      continue;
+    }
+
+    // A conversation Workspace journaled is Workspace's, not the provider's:
+    // losing the transcript detaches the chat (its next turn starts a new
+    // provider session) instead of deleting it, and its history is read back
+    // from the journal (phase 1.4b).
+    if (sessionTurnsDb.hasTurns(sessionId)) {
+      sessionsDb.detachLostTranscript(sessionId);
       continue;
     }
 

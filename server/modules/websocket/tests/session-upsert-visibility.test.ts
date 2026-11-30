@@ -87,3 +87,20 @@ test('a run started with a turn journals who sent what', async () => {
     assert.deepEqual(turns.map((turn) => [turn.username, turn.content, turn.source, turn.attachment_count]), [['alice', 'ship it', 'chat', 1]]);
   });
 });
+
+test('a run journals the whole assistant replies of its turn, not the deltas', async () => {
+  await withDatabase(({ alice }) => {
+    seed(alice);
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'common-chat', provider: 'claude', providerSessionId: null, connection: null,
+      userId: alice, turn: { content: 'summarize', source: 'chat', attachmentCount: 0 },
+    });
+    assert.ok(run);
+    run.writer.send({ kind: 'stream_delta', provider: 'claude', sessionId: 'common-chat', content: 'Sum' });
+    run.writer.send({ kind: 'text', role: 'assistant', provider: 'claude', sessionId: 'common-chat', content: 'Summary done.' });
+    run.writer.send({ kind: 'text', role: 'user', provider: 'claude', sessionId: 'common-chat', content: 'echo' });
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0 });
+
+    assert.deepEqual(sessionTurnsDb.listRepliesForSession('common-chat').map((reply) => reply.content), ['Summary done.']);
+  });
+});

@@ -1,5 +1,6 @@
 import { sessionTurnsDb, type SessionTurnRecord } from '@/modules/database/index.js';
-import type { NormalizedMessage } from '@/shared/types.js';
+import { createNormalizedMessage } from '@/shared/utils.js';
+import type { LLMProvider, NormalizedMessage } from '@/shared/types.js';
 
 // A provider writes the user row a moment after the turn starts; a turn is
 // only a candidate for messages written within this window after it.
@@ -77,4 +78,55 @@ export function attributeUserMessages(
       author: { userId: best.turn.user_id, username: best.turn.username, source: best.turn.source },
     };
   });
+}
+
+/**
+ * Rebuilds a conversation from the Workspace journal alone (phase 1.4b): each
+ * journaled turn as a user message with its author, followed by the agent's
+ * journaled reply texts. Used by the providers module's history read when the
+ * provider has no transcript for the session any more (or never had one).
+ *
+ * Tool calls, thinking and anything the journal does not keep are absent;
+ * the rows carry no transcript anchors, so edit and fork are not offered on
+ * them. Every row is marked `fromJournal`.
+ */
+export function readJournalHistory(sessionId: string, provider: LLMProvider): NormalizedMessage[] {
+  const turns = sessionTurnsDb.listForSession(sessionId);
+  if (turns.length === 0) {
+    return [];
+  }
+  const repliesByTurn = new Map<number, Array<{ reply_id: number; content: string; created_at: string }>>();
+  for (const reply of sessionTurnsDb.listRepliesForSession(sessionId)) {
+    const list = repliesByTurn.get(reply.turn_id) ?? [];
+    list.push(reply);
+    repliesByTurn.set(reply.turn_id, list);
+  }
+
+  const messages: NormalizedMessage[] = [];
+  for (const turn of turns) {
+    messages.push(createNormalizedMessage({
+      id: `journal_turn_${turn.turn_id}`,
+      sessionId,
+      timestamp: turn.created_at,
+      provider,
+      kind: 'text',
+      role: 'user',
+      content: turn.content,
+      author: { userId: turn.user_id, username: turn.username, source: turn.source },
+      fromJournal: true,
+    }));
+    for (const reply of repliesByTurn.get(turn.turn_id) ?? []) {
+      messages.push(createNormalizedMessage({
+        id: `journal_reply_${reply.reply_id}`,
+        sessionId,
+        timestamp: reply.created_at,
+        provider,
+        kind: 'text',
+        role: 'assistant',
+        content: reply.content,
+        fromJournal: true,
+      }));
+    }
+  }
+  return messages;
 }

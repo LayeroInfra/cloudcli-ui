@@ -33,6 +33,8 @@ type ChatRun = {
   writer: ChatSessionWriter;
   startedAt: number;
   completedAt: number | null;
+  /** The journaled turn this run answers (1.4), so its final replies are journaled under it. */
+  turnId: number | null;
 };
 
 /**
@@ -110,6 +112,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   }
 
   run.lastSeq += 1;
+  recordReply(run, message);
 
   const outbound: NormalizedMessage = {
     ...message,
@@ -221,12 +224,12 @@ function recordTurn(
   sessionId: string,
   userId: string | number | null,
   turn: { content: string; source: string; attachmentCount: number },
-): void {
+): number | null {
   const numericUserId = typeof userId === 'number'
     ? userId
     : (typeof userId === 'string' && /^\d+$/.test(userId) ? Number(userId) : null);
   try {
-    sessionTurnsDb.record({
+    return sessionTurnsDb.record({
       sessionId,
       userId: numericUserId,
       source: turn.source,
@@ -235,6 +238,27 @@ function recordTurn(
     });
   } catch (error) {
     console.warn('[chat-run-registry] Could not journal the turn:', (error as Error).message);
+    return null;
+  }
+}
+
+/**
+ * Journals an assistant reply as the run emits it: only whole `text` rows
+ * (deltas are their pieces and arrive again as one row). Same rule as turns:
+ * the journal never gets in the run's way.
+ */
+function recordReply(run: ChatRun, message: NormalizedMessage): void {
+  if (run.turnId === null || message.kind !== 'text' || message.role !== 'assistant') {
+    return;
+  }
+  const content = typeof message.content === 'string' ? message.content : '';
+  if (!content.trim()) {
+    return;
+  }
+  try {
+    sessionTurnsDb.recordReply(run.turnId, content);
+  } catch (error) {
+    console.warn('[chat-run-registry] Could not journal the reply:', (error as Error).message);
   }
 }
 
@@ -271,9 +295,7 @@ export const chatRunRegistry = {
       return null;
     }
 
-    if (input.turn) {
-      recordTurn(input.appSessionId, input.userId, input.turn);
-    }
+    const turnId = input.turn ? recordTurn(input.appSessionId, input.userId, input.turn) : null;
 
     const run: ChatRun = {
       appSessionId: input.appSessionId,
@@ -285,6 +307,7 @@ export const chatRunRegistry = {
       writer: null as unknown as ChatSessionWriter,
       startedAt: Date.now(),
       completedAt: null,
+      turnId,
     };
 
     run.writer = new ChatSessionWriter({
