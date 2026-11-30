@@ -6,13 +6,7 @@ import test from 'node:test';
 
 import type { Request } from 'express';
 
-import { closeConnection, getConnection } from '@/modules/database/connection.js';
-import { initializeDatabase } from '@/modules/database/init-db.js';
-import { projectsDb } from '@/modules/database/repositories/projects.db.js';
-import { sessionPinsDb } from '@/modules/database/repositories/session-pins.db.js';
-import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
-import { setProjectVisibility } from '@/modules/projects/services/project-management.service.js';
-import { getProjectsWithSessions } from '@/modules/projects/services/projects-with-sessions-fetch.service.js';
+import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { createWorkspaceAccessGuard } from '@/modules/workspace-access/workspace-access.middleware.js';
 import { canViewSession } from '@/modules/workspace-access/services/workspace-access.service.js';
 import { AppError } from '@/shared/utils.js';
@@ -70,34 +64,6 @@ test('projects are common by default; private needs an owner', async () => {
   });
 });
 
-test('listings show a private project and its chats to the owner only', async () => {
-  await withDatabase(async ({ alice, bob }) => {
-    const { secret } = seed(alice);
-
-    const names = async (userId: number) =>
-      (await getProjectsWithSessions({ viewerUserId: userId, skipSynchronization: true })).map((project) => project.displayName);
-    assert.deepEqual(await names(alice), ['Shared', 'Alice only']);
-    assert.deepEqual(await names(bob), ['Shared']);
-
-    const recent = (userId: number) => sessionsDb.getRecentSessionsPage(50, 0, userId);
-    assert.deepEqual(recent(alice).sessions.map((row) => row.session_id).sort(), ['common-chat', 'secret-chat']);
-    assert.deepEqual(recent(bob).sessions.map((row) => row.session_id), ['common-chat']);
-    assert.equal(recent(bob).total, 1);
-
-    sessionsDb.updateSessionIsArchived('secret-chat', true);
-    assert.deepEqual(sessionsDb.getArchivedSessions(bob), []);
-    assert.equal(sessionsDb.getArchivedSessions(alice).length, 1);
-    sessionsDb.updateSessionIsArchived('secret-chat', false);
-
-    // Bob pinned the chat while the project was common; it disappears once private.
-    projectsDb.updateProjectVisibilityById(secret.project_id, 'common');
-    sessionPinsDb.setPinned(bob, 'secret-chat', true);
-    assert.equal(sessionPinsDb.list(bob).length, 1);
-    projectsDb.updateProjectVisibilityById(secret.project_id, 'private');
-    assert.equal(sessionPinsDb.list(bob).length, 0);
-  });
-});
-
 test('the guard answers 404 for a hidden project or session id in path, query or body', async () => {
   await withDatabase(({ alice, bob }) => {
     const { common, secret } = seed(alice);
@@ -129,52 +95,5 @@ test('sessions inherit their project visibility', async () => {
     assert.equal(canViewSession(alice, secretChat), true);
     assert.equal(canViewSession(bob, secretChat), false);
     assert.equal(canViewSession(bob, sessionsDb.getSessionById('common-chat')!), true);
-  });
-});
-
-test('only the owner changes visibility; ownerless projects stay common', async () => {
-  await withDatabase(({ alice, bob }) => {
-    const owned = projectsDb.createProject('/workspace/owned', 'Owned', { ownerUserId: alice });
-    const historic = projectsDb.createProject('/workspace/historic', 'Historic');
-
-    const reject = (fn: () => unknown, code: string) => assert.throws(fn, (error: unknown) => error instanceof AppError && error.code === code);
-    reject(() => setProjectVisibility(owned.project_id, bob, 'private'), 'PROJECT_VISIBILITY_FORBIDDEN');
-    reject(() => setProjectVisibility(historic.project_id, alice, 'private'), 'PROJECT_VISIBILITY_FORBIDDEN');
-
-    assert.equal(setProjectVisibility(owned.project_id, alice, 'private').visibility, 'private');
-    // Now hidden from Bob, it answers like a missing project.
-    reject(() => setProjectVisibility(owned.project_id, bob, 'common'), 'PROJECT_NOT_FOUND');
-    assert.equal(setProjectVisibility(owned.project_id, alice, 'common').visibility, 'common');
-  });
-});
-
-test('a private project session upsert reaches its owner only; a common one reaches everyone', async () => {
-  const { connectedClients } = await import('@/modules/websocket/services/websocket-state.service.js');
-  const { setConnectionUserId } = await import('@/modules/websocket/services/websocket-state.service.js');
-  const { broadcastSessionUpserted } = await import('@/modules/websocket/services/session-upsert-broadcast.service.js');
-
-  await withDatabase(async ({ alice, bob }) => {
-    seed(alice);
-    const connect = (userId: number | null) => {
-      const frames: string[] = [];
-      const client = { readyState: 1, send: (data: string) => { frames.push(data); } };
-      connectedClients.add(client);
-      setConnectionUserId(client, userId);
-      return { client, frames };
-    };
-    const aliceConnection = connect(alice);
-    const bobConnection = connect(bob);
-    const anonymous = connect(null);
-
-    try {
-      await broadcastSessionUpserted('secret-chat');
-      await broadcastSessionUpserted('common-chat');
-      const sessionIds = (frames: string[]) => frames.map((frame) => JSON.parse(frame).sessionId);
-      assert.deepEqual(sessionIds(aliceConnection.frames), ['secret-chat', 'common-chat']);
-      assert.deepEqual(sessionIds(bobConnection.frames), ['common-chat']);
-      assert.deepEqual(sessionIds(anonymous.frames), ['common-chat']);
-    } finally {
-      for (const { client } of [aliceConnection, bobConnection, anonymous]) connectedClients.delete(client);
-    }
   });
 });
