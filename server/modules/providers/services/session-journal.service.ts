@@ -97,9 +97,7 @@ export function readJournalHistory(
 ): NormalizedMessage[] {
   // `until`: only turns started up to then — the part of the conversation
   // whose transcript was lost, ahead of a newer transcript.
-  // The loss time is stored to the second (SQLite CURRENT_TIMESTAMP), turn
-  // times to the millisecond: the whole second of the loss still counts.
-  const untilMs = options.until ? Date.parse(options.until) + 999 : Number.POSITIVE_INFINITY;
+  const untilMs = options.until ? Date.parse(options.until) : Number.POSITIVE_INFINITY;
   const turns = sessionTurnsDb.listForSession(sessionId).filter((turn) => Date.parse(turn.created_at) <= untilMs);
   if (turns.length === 0) {
     return [];

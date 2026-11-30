@@ -403,6 +403,7 @@ export const sessionsDb = {
           sessionId,
           jsonlPath: row.jsonl_path,
           reason: 'transcript_lost',
+          createdAt: new Date().toISOString(),
         });
       }
       db.prepare('UPDATE sessions SET provider_session_id = NULL, jsonl_path = NULL WHERE session_id = ?').run(sessionId);
@@ -514,17 +515,23 @@ export const sessionsDb = {
      * 'transcript_lost': the file is gone; its part is read from the journal.
      */
     reason?: 'edit' | 'context_cleared' | 'transcript_lost';
+    /**
+     * ISO time to record instead of SQLite's to-the-second CURRENT_TIMESTAMP.
+     * A transcript loss passes one: the journal splits turns at this instant,
+     * and a turn started later in the same second belongs after it.
+     */
+    createdAt?: string;
   }): void {
     const db = getConnection();
     db.prepare(
-      `INSERT INTO superseded_provider_sessions (provider_session_id, provider, session_id, jsonl_path, reason)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO superseded_provider_sessions (provider_session_id, provider, session_id, jsonl_path, reason, created_at)
+       VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
        ON CONFLICT(provider_session_id, provider) DO UPDATE SET
          session_id = excluded.session_id,
          jsonl_path = excluded.jsonl_path,
          reason = excluded.reason,
-         created_at = CURRENT_TIMESTAMP`
-    ).run(input.providerSessionId, input.provider, input.sessionId, input.jsonlPath, input.reason ?? 'edit');
+         created_at = excluded.created_at`
+    ).run(input.providerSessionId, input.provider, input.sessionId, input.jsonlPath, input.reason ?? 'edit', input.createdAt ?? null);
   },
 
   /**
