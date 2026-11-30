@@ -333,6 +333,22 @@ CREATE TABLE IF NOT EXISTS session_turn_replies (
 CREATE INDEX IF NOT EXISTS idx_session_turn_replies_turn ON session_turn_replies(turn_id, reply_id);
 `;
 
+/**
+ * Phase 1.5: a project's shared context, owned by Workspace rather than by a
+ * provider's files: one text per project (not per directory), given to every
+ * agent turn in the project whatever the provider.
+ */
+export const PROJECT_CONTEXT_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS project_context (
+    project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    updated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    -- ISO-8601 UTC to the millisecond: the editor's save is refused when this
+    -- moved since it opened, so two people never overwrite each other unseen.
+    updated_at TEXT NOT NULL
+);
+`;
+
 /** Database initialization and migrations create the per-user session bookmarks. */
 export const SESSION_PINS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS session_pins (

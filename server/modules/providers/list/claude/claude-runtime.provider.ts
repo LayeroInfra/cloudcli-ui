@@ -448,7 +448,11 @@ function mapCliOptionsToSDK(options: AnyRecord = {}) {
 
   sdkOptions.systemPrompt = {
     type: 'preset',
-    preset: 'claude_code'
+    preset: 'claude_code',
+    // The Workspace project's shared context (phase 1.5), set by the server.
+    ...(typeof options.workspaceContext === 'string' && options.workspaceContext.trim()
+      ? { append: options.workspaceContext }
+      : {}),
   };
 
   sdkOptions.settingSources = ['project', 'user', 'local'];

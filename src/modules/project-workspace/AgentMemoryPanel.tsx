@@ -12,17 +12,21 @@ import type {
   AgentProjectInstructionFile,
 } from '@/shared/types';
 import { cn } from '@/shared/utils';
+import ProjectContextTab from '@/modules/project-workspace/ProjectContextTab';
 
 type AgentMemoryPanelProps = {
   open: boolean;
   onClose: () => void;
   /** The open project's folder, for its own CLAUDE.md files. */
   projectPath: string | null;
+  /** The open Workspace project, for its shared context tab; absent hides that tab. */
+  projectId?: string | null;
+  projectName?: string;
   /** Opens a file in the editor beside the chat. */
   onOpenFile: (filePath: string) => void;
 };
 
-type Tab = 'memory' | 'instructions';
+type Tab = 'memory' | 'instructions' | 'context';
 type InstructionsPayload = AgentInstructions & { projectFiles: AgentProjectInstructionFile[] };
 type Envelope<T> = { data?: T; error?: { message?: string } | string };
 
@@ -471,13 +475,17 @@ function InstructionsTab({ projectPath, onOpenFile }: { projectPath: string | nu
  * Instructions tab edits the global `~/.claude/CLAUDE.md` and links the open
  * project's own instruction files.
  */
-export default function AgentMemoryPanel({ open, onClose, projectPath, onOpenFile }: AgentMemoryPanelProps) {
+export default function AgentMemoryPanel({ open, onClose, projectPath, projectId = null, projectName = '', onOpenFile }: AgentMemoryPanelProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>('memory');
   const [map, setMap] = useState<AgentMemoryMap | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
+  const [contextOpened, setContextOpened] = useState(false);
+  useEffect(() => {
+    if (tab === 'context') setContextOpened(true);
+  }, [tab]);
 
   const refresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -532,6 +540,7 @@ export default function AgentMemoryPanel({ open, onClose, projectPath, onOpenFil
         <div role="tablist" className="flex flex-1 items-center gap-0.5">
           {tabButton('memory', t('workspace.memory.tabMemory', { defaultValue: 'Memory' }))}
           {tabButton('instructions', t('workspace.memory.tabInstructions', { defaultValue: 'Instructions' }))}
+          {projectId && tabButton('context', t('workspace.memory.tabContext', { defaultValue: 'Project context' }))}
         </div>
         <button
           type="button"
@@ -565,6 +574,12 @@ export default function AgentMemoryPanel({ open, onClose, projectPath, onOpenFil
         <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'instructions' && 'hidden')}>
           <InstructionsTab projectPath={projectPath} onOpenFile={onOpenFile} />
         </div>
+        {/* Mounted on first open and then kept, like Instructions, so an unsaved edit survives tab switches. */}
+        {projectId && (tab === 'context' || contextOpened) && (
+          <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'context' && 'hidden')}>
+            <ProjectContextTab key={projectId} projectId={projectId} projectName={projectName} />
+          </div>
+        )}
       </div>
     </aside>
   );

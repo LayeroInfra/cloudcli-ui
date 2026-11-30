@@ -18,6 +18,9 @@
 // Prompt markers:
 //   [fake:error]          finish the turn as an error result
 //   [fake:ask]            reply with a question (the session should need a reply)
+//   [fake:system]         reply with the first line of the appended system prompt
+//                         (`initialize.appendSystemPrompt` or --append-system-prompt),
+//                         so a test can see what the server gave the agent
 //
 // Contract test: ci/fake-claude/fake-claude.test.mjs (step fake-agent of the checks).
 import { randomUUID } from 'node:crypto';
@@ -94,9 +97,15 @@ function promptText(content) {
   return '';
 }
 
+// What the SDK appended to the system prompt, for the [fake:system] marker.
+let appendedSystemPrompt = arg('--append-system-prompt') ?? null;
+
 function controlResponse(request) {
   const subtype = request.request?.subtype;
   if (subtype === 'interrupt') interrupted = true;
+  if (subtype === 'initialize' && typeof request.request?.appendSystemPrompt === 'string') {
+    appendedSystemPrompt = request.request.appendSystemPrompt;
+  }
   const response = subtype === 'initialize'
     ? {
         commands: [],
@@ -142,9 +151,11 @@ async function answer(message) {
   if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
 
   const isError = text.includes('[fake:error]');
-  const reply = text.includes('[fake:ask]')
-    ? `Fake question: which option do you want for "${text}"?`
-    : `Fake reply: ${text}`;
+  const reply = text.includes('[fake:system]')
+    ? `Fake system prompt: ${appendedSystemPrompt ? appendedSystemPrompt.split('\n')[0] : '(none)'}`
+    : text.includes('[fake:ask]')
+      ? `Fake question: which option do you want for "${text}"?`
+      : `Fake reply: ${text}`;
   const usage = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
 
   if (!interrupted && !isError) {

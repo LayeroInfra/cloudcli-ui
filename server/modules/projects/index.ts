@@ -3,6 +3,8 @@ export {
   getProjectsWithSessions,
 } from './services/projects-with-sessions-fetch.service.js';
 export { updateProjectDisplayName } from './services/project-management.service.js';
+// buildProjectContextPrompt: used by the websocket module to give the project's shared context to every run (phase 1.5).
+export { buildProjectContextPrompt } from './services/project-context.service.js';
 // createProject: used by the worktrees module to register a worktree directory as a switchable project.
 export { createProject } from './services/project-management.service.js';
 // deleteOrArchiveProject: used by Projects routes and Worktrees cleanup to hide or permanently remove a project.
