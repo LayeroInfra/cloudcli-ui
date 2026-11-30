@@ -27,6 +27,16 @@ export const PROJECT_VISIBLE_TO_VIEWER_SQL =
     "(projects.project_id IS NULL OR projects.visibility <> 'private' OR projects.owner_user_id = ?)";
 
 /**
+ * SQL condition: the `sessions` row (joined to its `projects` row) is visible
+ * to the user bound as BOTH of its two parameters — through its project, or
+ * because the session was shared with them (phase 1.3). Used by the session
+ * listings (recent, archived, pinned).
+ */
+export const SESSION_VISIBLE_TO_VIEWER_SQL = `(${PROJECT_VISIBLE_TO_VIEWER_SQL} OR EXISTS (
+    SELECT 1 FROM session_shares WHERE session_shares.session_id = sessions.session_id AND session_shares.user_id = ?
+))`;
+
+/**
  * Picks the home project of a path: the earliest registered active project,
  * or, when every project of the path is archived, the earliest archived one.
  * Several projects can share a path; this is the one that owns sessions

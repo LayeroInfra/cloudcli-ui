@@ -286,6 +286,22 @@ CREATE TABLE IF NOT EXISTS superseded_provider_sessions (
 );
 `;
 
+/**
+ * Phase 1.3: one chat shared with one user, the explicit exception to
+ * "a session is visible when its project is". The user sees and works in
+ * that chat without seeing the rest of its (private) project.
+ */
+export const SESSION_SHARES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_shares (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    granted_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_session_shares_user ON session_shares(user_id);
+`;
+
 /** Database initialization and migrations create the per-user session bookmarks. */
 export const SESSION_PINS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS session_pins (
