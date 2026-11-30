@@ -609,7 +609,25 @@ export type NormalizedMessage = {
   outputFile?: string;
   /** A workflow's `progress` only: where each agent the run spawned stands. */
   agents?: WorkflowAgentProgress[];
+  /**
+   * User messages only: the Workspace user who sent this turn, from the turn
+   * journal (phase 1.4). Absent when the turn did not go through Workspace
+   * (a CLI run, history from before the journal) or could not be matched.
+   */
+  author?: MessageAuthor;
   [key: string]: unknown;
+};
+
+/**
+ * Who sent a user message, as the providers module attributes it from the
+ * Workspace turn journal. `userId`/`username` are null for a turn sent
+ * without a known user (or by a user since removed).
+ */
+export type MessageAuthor = {
+  userId: number | null;
+  username: string | null;
+  /** 'chat', 'scheduled' or 'agent_api'. */
+  source: string;
 };
 
 /**

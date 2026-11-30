@@ -87,6 +87,17 @@ export function useAuth(): AuthContextValue {
   return context;
 }
 
+/**
+ * Used by the chat module to tell the signed-in user's messages from other
+ * people's. Unlike useAuth it does not require an AuthProvider: outside one
+ * (tests, exports) it answers null.
+ */
+export function useCurrentUserId(): number | null {
+  const id = useContext(AuthContext)?.user?.id;
+  if (typeof id === 'number') return id;
+  return typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : null;
+}
+
 /** Used by App to expose the session, and its login/logout actions, to every module through useAuth. */
 export function AuthProvider({ children }: AuthProviderProps) {
   const { t } = useTranslation('auth');

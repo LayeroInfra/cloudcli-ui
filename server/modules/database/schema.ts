@@ -302,6 +302,27 @@ CREATE TABLE IF NOT EXISTS session_shares (
 CREATE INDEX IF NOT EXISTS idx_session_shares_user ON session_shares(user_id);
 `;
 
+/**
+ * Phase 1.4: Workspace's own journal of the turns people send, kept next to
+ * (not instead of) the provider transcript. The transcript knows what was
+ * said; only the journal knows which Workspace user said it and when, and it
+ * survives the provider transcript being moved, pruned or unreadable.
+ */
+export const SESSION_TURNS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_turns (
+    turn_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    -- NULL when the turn was sent without a signed-in user or the user was removed.
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    -- 'chat' (composer), 'scheduled' (a timed message) or 'agent_api' (/api/agent).
+    source TEXT NOT NULL DEFAULT 'chat',
+    content TEXT NOT NULL,
+    attachment_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_turns_session ON session_turns(session_id, turn_id);
+`;
+
 /** Database initialization and migrations create the per-user session bookmarks. */
 export const SESSION_PINS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS session_pins (

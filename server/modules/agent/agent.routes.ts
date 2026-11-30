@@ -1009,6 +1009,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         providerSessionId: sessionRow?.provider_session_id ?? null,
         connection: audience,
         userId: req.user.id,
+        turn: { content: message.trim(), source: 'agent_api', attachmentCount: 0 },
       });
       if (!run) {
         if (cleanup && githubUrl && clonedProjectCreated) {

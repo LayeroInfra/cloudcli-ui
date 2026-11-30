@@ -1,4 +1,4 @@
-import { sessionsDb } from '@/modules/database/index.js';
+import { sessionTurnsDb, sessionsDb } from '@/modules/database/index.js';
 import { ChatSessionWriter } from '@/modules/websocket/services/chat-session-writer.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
 import type {
@@ -213,6 +213,31 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void 
  * ids to the app id, assigns `seq` numbers, and buffers events for replay —
  * regardless of which provider runtime produced them.
  */
+/**
+ * Journals a turn. A failure here must not refuse the run the person asked
+ * for: the journal is a record of the conversation, not a gate on it.
+ */
+function recordTurn(
+  sessionId: string,
+  userId: string | number | null,
+  turn: { content: string; source: string; attachmentCount: number },
+): void {
+  const numericUserId = typeof userId === 'number'
+    ? userId
+    : (typeof userId === 'string' && /^\d+$/.test(userId) ? Number(userId) : null);
+  try {
+    sessionTurnsDb.record({
+      sessionId,
+      userId: numericUserId,
+      source: turn.source,
+      content: turn.content,
+      attachmentCount: turn.attachmentCount,
+    });
+  } catch (error) {
+    console.warn('[chat-run-registry] Could not journal the turn:', (error as Error).message);
+  }
+}
+
 export const chatRunRegistry = {
   /** Installs the check that keeps a completed run registered while its session still has background work. */
   setRetentionGuard(guard: (appSessionId: string) => boolean): void {
@@ -235,10 +260,19 @@ export const chatRunRegistry = {
      */
     connection: RealtimeClientConnection | null;
     userId: string | number | null;
+    /**
+     * What the person sent, journaled once the run is admitted (phase 1.4).
+     * Absent for runs that carry no new user message.
+     */
+    turn?: { content: string; source: 'chat' | 'scheduled' | 'agent_api'; attachmentCount: number };
   }): ChatRun | null {
     const existing = runs.get(input.appSessionId);
     if (existing && existing.status === 'running') {
       return null;
+    }
+
+    if (input.turn) {
+      recordTurn(input.appSessionId, input.userId, input.turn);
     }
 
     const run: ChatRun = {

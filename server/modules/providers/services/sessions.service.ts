@@ -9,6 +9,7 @@ import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
+import { attributeUserMessages } from '@/modules/providers/services/session-turn-attribution.service.js';
 import type {
   BackgroundTaskSummary,
   ClearedContextSegment,
@@ -799,7 +800,7 @@ export const sessionsService = {
 
       const { page, hasMore } = sliceTailPage(messages, requestedLimit, Math.max(0, requestedOffset));
       return {
-        messages: page.map((message) => ({ ...message, sessionId })),
+        messages: attributeUserMessages(sessionId, page.map((message) => ({ ...message, sessionId }))),
         total: messages.length,
         hasMore,
         offset: requestedOffset,
@@ -808,7 +809,8 @@ export const sessionsService = {
       };
     }
 
-    return readCurrentContextHistory(session, requestedLimit, requestedOffset);
+    const current = await readCurrentContextHistory(session, requestedLimit, requestedOffset);
+    return { ...current, messages: attributeUserMessages(sessionId, current.messages) };
   },
 
   /**

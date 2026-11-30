@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, getConnection, initializeDatabase, projectsDb, sessionTurnsDb, sessionsDb } from '@/modules/database/index.js';
+import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { broadcastSessionUpserted } from '@/modules/websocket/services/session-upsert-broadcast.service.js';
 import { connectedClients, setConnectionUserId } from '@/modules/websocket/services/websocket-state.service.js';
 
@@ -65,5 +66,24 @@ test('a private project session upsert reaches its owner only; a common one reac
     } finally {
       for (const { client } of [aliceConnection, bobConnection, anonymous]) connectedClients.delete(client);
     }
+  });
+});
+
+test('a run started with a turn journals who sent what', async () => {
+  await withDatabase(({ alice }) => {
+    seed(alice);
+    const run = chatRunRegistry.startRun({
+      appSessionId: 'common-chat', provider: 'claude', providerSessionId: null, connection: null,
+      userId: alice, turn: { content: 'ship it', source: 'chat', attachmentCount: 1 },
+    });
+    assert.ok(run);
+    // A run refused because one is in progress journals nothing.
+    assert.equal(chatRunRegistry.startRun({
+      appSessionId: 'common-chat', provider: 'claude', providerSessionId: null, connection: null,
+      userId: alice, turn: { content: 'second', source: 'chat', attachmentCount: 0 },
+    }), null);
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0 });
+    const turns = sessionTurnsDb.listForSession('common-chat');
+    assert.deepEqual(turns.map((turn) => [turn.username, turn.content, turn.source, turn.attachment_count]), [['alice', 'ship it', 'chat', 1]]);
   });
 });

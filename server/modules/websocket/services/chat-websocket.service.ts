@@ -251,6 +251,9 @@ async function dispatchRun(
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
 ): Promise<{ started: boolean; error: string | null }> {
   const provider = session.provider as LLMProvider;
+  const clientOptions = (data.options ?? {}) as AnyRecord;
+  const command = typeof data.content === 'string' ? data.content : '';
+  const uniqueAttachments = readVerifiedAttachments(clientOptions);
 
   const run = chatRunRegistry.startRun({
     appSessionId: sessionId,
@@ -258,6 +261,10 @@ async function dispatchRun(
     providerSessionId: session.provider_session_id,
     connection: ws,
     userId,
+    // Only a run with no socket is a scheduled message (runDetachedChatTurn).
+    turn: command.trim() || uniqueAttachments.length > 0
+      ? { content: command, source: ws ? 'chat' : 'scheduled', attachmentCount: uniqueAttachments.length }
+      : undefined,
   });
 
   if (!run) {
@@ -272,9 +279,6 @@ async function dispatchRun(
     return { started: false, error: 'A run is already in progress for this session.' };
   }
 
-  const clientOptions = (data.options ?? {}) as AnyRecord;
-  const command = typeof data.content === 'string' ? data.content : '';
-
   // Record what this turn runs with so reopening the session later restores the
   // same model and reasoning effort, and so the resume path has a
   // session-scoped model answer to use.
@@ -284,8 +288,6 @@ async function dispatchRun(
   if (typeof clientOptions.effort === 'string' && clientOptions.effort.trim()) {
     providerModelsService.setSessionEffort(provider, sessionId, clientOptions.effort);
   }
-
-  const uniqueAttachments = readVerifiedAttachments(clientOptions);
 
   // The provider runtimes receive the stable app session id. When their
   // CLI/SDK needs the provider-native id for resume, they resolve it from the
