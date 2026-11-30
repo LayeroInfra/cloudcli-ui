@@ -320,6 +320,12 @@ export const api = {
     cancel: (number: number) => post(`/api/workspace/builds/${number}/cancel`, {}),
   },
   /** Claude's auto-memory across projects and the global CLAUDE.md; the same for every user of the workspace. */
+  // Phase 1.5: a Workspace project's shared context, given to every agent run in it.
+  projectContext: {
+    get: (projectId: string) => get(`/api/projects/${encodeURIComponent(projectId)}/context`),
+    save: (projectId: string, content: string, baseUpdatedAt: string | null) =>
+      put(`/api/projects/${encodeURIComponent(projectId)}/context`, { content, baseUpdatedAt }),
+  },
   agentMemory: {
     map: (options: ApiRequestOptions = {}) => get('/api/workspace/memory', options),
     instructions: (projectPath?: string, options: ApiRequestOptions = {}) =>

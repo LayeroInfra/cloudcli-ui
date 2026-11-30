@@ -253,6 +253,8 @@ function WorkspaceMain({
                 open={openPanels.memory}
                 onClose={closeMemoryPanel}
                 projectPath={selectedProject.fullPath || null}
+                projectId={selectedProject.projectId}
+                projectName={selectedProject.displayName}
                 onOpenFile={openFile}
               />
             </div>

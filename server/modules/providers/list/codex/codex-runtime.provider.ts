@@ -280,6 +280,7 @@ async function queryCodex(
     files,
     permissionMode = 'default',
     workspaceEnv,
+    workspaceContext,
   } = options;
 
   // Callers pass the stable app session id; the SDK resumes threads with the
@@ -333,12 +334,17 @@ async function queryCodex(
     // Who started the run (WORKSPACE_OWNER, git identity), merged over the
     // server's own environment; the SDK still adds its PATH helpers on top.
     const identityEnv = readStringRecord(workspaceEnv) ?? {};
+    // The Workspace project's shared context (phase 1.5), set by the server:
+    // Codex takes it as developer instructions through a config override.
+    const contextConfig = typeof workspaceContext === 'string' && workspaceContext.trim()
+      ? { config: { developer_instructions: workspaceContext } }
+      : {};
     if (cli?.source === 'user') {
-      codex = new Codex({ codexPathOverride: cli.executablePath, env: { ...createCodexProcessEnv(cli), ...identityEnv } });
+      codex = new Codex({ codexPathOverride: cli.executablePath, env: { ...createCodexProcessEnv(cli), ...identityEnv }, ...contextConfig });
     } else if (Object.keys(identityEnv).length > 0) {
-      codex = new Codex({ env: { ...readStringRecord({ ...process.env }), ...identityEnv } });
+      codex = new Codex({ env: { ...readStringRecord({ ...process.env }), ...identityEnv }, ...contextConfig });
     } else {
-      codex = new Codex();
+      codex = new Codex({ ...contextConfig });
     }
 
     const threadOptions: ThreadOptions = {

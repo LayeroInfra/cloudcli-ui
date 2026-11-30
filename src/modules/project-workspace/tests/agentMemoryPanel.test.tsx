@@ -6,7 +6,8 @@ import { test, vi } from 'vitest';
 import type { AgentMemoryMap } from '@/shared/types';
 
 const mocks = vi.hoisted(() => ({ map: vi.fn(), instructions: vi.fn(), saveInstructions: vi.fn() }));
-vi.mock('@/shared/api', () => ({ api: { agentMemory: mocks } }));
+const contextMocks = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
+vi.mock('@/shared/api', () => ({ api: { agentMemory: mocks, projectContext: contextMocks } }));
 // No i18next instance in tests: render each string from its English default,
 // with {{placeholders}} filled, as the app does before translations load.
 vi.mock('react-i18next', () => ({
@@ -105,4 +106,26 @@ test('a refused stale save offers a reload', async () => {
   await waitFor(() => screen.getByRole('alert'));
   assert.ok(screen.getByRole('alert').textContent?.includes('changed since it was opened'));
   assert.ok(screen.getByRole('button', { name: 'Reload' }));
+});
+
+test('the project context tab shows only with a project and saves against the version it opened', async () => {
+  mocks.map.mockResolvedValue(ok(MAP));
+  mocks.instructions.mockResolvedValue(ok(INSTRUCTIONS));
+  contextMocks.get.mockResolvedValue(ok({ projectId: 'p1', content: 'Release on Thursdays.', updatedAt: '2026-11-30T10:00:00.000Z', updatedBy: 'alice' }));
+  contextMocks.save.mockResolvedValue(ok({ projectId: 'p1', content: 'Release on Fridays.', updatedAt: '2026-11-30T11:00:00.000Z', updatedBy: 'bob' }));
+
+  const { unmount } = render(<AgentMemoryPanel {...props()} />);
+  assert.equal(screen.queryByRole('tab', { name: 'Project context' }), null, 'no project, no tab');
+  unmount();
+
+  render(<AgentMemoryPanel {...props({ projectId: 'p1', projectName: 'Demo' })} />);
+  assert.equal(contextMocks.get.mock.calls.length, 0, 'loaded only when the tab is opened');
+  fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
+  const editor = await waitFor(() => screen.getByRole('textbox', { name: 'Project context' }) as HTMLTextAreaElement);
+  assert.equal(editor.value, 'Release on Thursdays.');
+
+  fireEvent.change(editor, { target: { value: 'Release on Fridays.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => assert.deepEqual(contextMocks.save.mock.calls[0], ['p1', 'Release on Fridays.', '2026-11-30T10:00:00.000Z']));
+  await waitFor(() => assert.ok(screen.getByText(/by bob$/)));
 });

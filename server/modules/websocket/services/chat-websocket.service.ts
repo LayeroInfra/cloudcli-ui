@@ -14,6 +14,7 @@ import {
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients, setConnectionUserId, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import { canViewSession } from '@/modules/workspace-access/index.js';
+import { buildProjectContextPrompt } from '@/modules/projects/index.js';
 import { resolveWorkspaceIdentityEnv } from '@/modules/websocket/services/workspace-identity.service.js';
 import {
   getGlobalImageAssetsDir,
@@ -240,6 +241,16 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
  * partway instead of continuing from the tip; a normal send passes nothing.
  */
+/** A run must still start when the context cannot be read; it just runs without one. */
+function readProjectContext(projectId: string | null): string | null {
+  try {
+    return buildProjectContextPrompt(projectId);
+  } catch (error) {
+    console.warn('[Chat] Could not read the project context:', (error as Error).message);
+    return null;
+  }
+}
+
 async function dispatchRun(
   ws: WebSocket | null,
   userId: string | number | null,
@@ -310,6 +321,9 @@ async function dispatchRun(
     // (a deploy the agent starts must not wait for the agent's own turn).
     // Set by the server, never by the client.
     workspaceEnv: { ...resolveWorkspaceIdentityEnv(userId), WORKSPACE_SESSION_ID: sessionId },
+    // The project's shared context (phase 1.5), read fresh for every run so an
+    // edit applies from the next turn. Set by the server, never by the client.
+    workspaceContext: readProjectContext(session.project_id),
   };
 
   let failure: string | null = null;

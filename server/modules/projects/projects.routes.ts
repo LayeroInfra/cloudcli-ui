@@ -1,6 +1,7 @@
 import express from 'express';
 
 import { createProject, setProjectVisibility, updateProjectDisplayName } from '@/modules/projects/services/project-management.service.js';
+import { getProjectContext, saveProjectContext } from '@/modules/projects/services/project-context.service.js';
 import { createProjectCloneRouter } from '@/modules/projects/project-clone.routes.js';
 import { createPendingCloneRequests } from '@/modules/projects/services/project-clone-request.service.js';
 import { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
@@ -195,6 +196,29 @@ router.put('/:projectId/rename', (req, res) => {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to rename project' });
   }
 });
+
+router.get(
+  '/:projectId/context',
+  asyncHandler(async (req, res) => {
+    const projectId = typeof req.params.projectId === 'string' ? req.params.projectId : '';
+    res.json(createApiSuccessResponse(getProjectContext(projectId)));
+  }),
+);
+
+router.put(
+  '/:projectId/context',
+  asyncHandler(async (req, res) => {
+    const projectId = typeof req.params.projectId === 'string' ? req.params.projectId : '';
+    const { content, baseUpdatedAt } = (req.body ?? {}) as { content?: unknown; baseUpdatedAt?: unknown };
+    if (typeof content !== 'string') {
+      throw new AppError('content must be a string.', { code: 'INVALID_REQUEST', statusCode: 400 });
+    }
+    if (baseUpdatedAt !== null && typeof baseUpdatedAt !== 'string') {
+      throw new AppError('baseUpdatedAt must be a string or null.', { code: 'INVALID_REQUEST', statusCode: 400 });
+    }
+    res.json(createApiSuccessResponse(saveProjectContext(projectId, readViewerUserId(req) ?? null, content, baseUpdatedAt)));
+  }),
+);
 
 router.put(
   '/:projectId/visibility',

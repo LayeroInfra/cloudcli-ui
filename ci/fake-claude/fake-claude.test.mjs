@@ -22,6 +22,7 @@ async function runTurn(prompt, extra = {}) {
       cwd: extra.cwd,
       env: { ...process.env, HOME: extra.home, CLAUDE_CONFIG_DIR: path.join(extra.home, '.claude') },
       ...(extra.resume ? { resume: extra.resume } : {}),
+      ...(extra.append ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: extra.append } } : {}),
     },
   })) {
     messages.push(message);
@@ -53,6 +54,20 @@ test('a turn on the fake CLI: init, reply, result and a transcript', { timeout: 
     const resumed = fs.readFileSync(transcript, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
     assert.equal(resumed.length, 4);
     assert.equal(resumed[2].parentUuid, rows[1].uuid, 'resume continues the same chain');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('[fake:system] answers with what the SDK appended to the system prompt', { timeout: 30_000 }, async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-claude-home-'));
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fake-claude-cwd-')));
+  try {
+    const withContext = await runTurn('[fake:system]', { home, cwd, append: '# Workspace project context: Demo\nmore' });
+    assert.equal(withContext.find((m) => m.type === 'assistant')?.message?.content?.[0]?.text, 'Fake system prompt: # Workspace project context: Demo');
+    const without = await runTurn('[fake:system]', { home, cwd });
+    assert.equal(without.find((m) => m.type === 'assistant')?.message?.content?.[0]?.text, 'Fake system prompt: (none)');
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
