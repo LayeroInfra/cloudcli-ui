@@ -389,6 +389,9 @@ export type SessionUpsertedProject = {
   fullPath: string;
   displayName: string;
   isStarred: boolean;
+  /** Who sees the project; the broadcast goes only to those users. */
+  visibility: ProjectVisibility;
+  ownerUserId: number | null;
 };
 
 /**
@@ -1216,7 +1219,20 @@ export type ProjectRepositoryRow = {
   custom_project_name: string | null;
   isStarred: number;
   isArchived: number;
+  /** 'common' (every user) or 'private' (owner only); see `ProjectVisibility`. */
+  visibility: ProjectVisibility;
+  /** The user who added the project; NULL for ownerless (historic or indexed) projects. */
+  owner_user_id: number | null;
 };
+
+/**
+ * Who sees a Workspace project and, by inheritance, its sessions.
+ *
+ * `common` projects are visible to every Workspace user; `private` ones only
+ * to their owner. Used by the database, projects and workspace-access
+ * modules. Only an owned project can be private.
+ */
+export type ProjectVisibility = 'common' | 'private';
 
 /**
  * Result category returned by `projectsDb.createProjectPath`.

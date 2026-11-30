@@ -2,18 +2,27 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb } from '@/modules/database/index.js';
-import type { ProjectRepositoryRow, WorkspacePathValidationResult } from '@/shared/types.js';
+import { canChangeProjectVisibility, canViewProject } from '@/modules/workspace-access/index.js';
+import type { ProjectRepositoryRow, ProjectVisibility, WorkspacePathValidationResult } from '@/shared/types.js';
 import { AppError, normalizeProjectPath, validateWorkspacePath } from '@/shared/utils.js';
 
 type CreateProjectInput = {
   projectPath: string;
   customName?: string | null;
+  /** The user adding the project becomes its owner. */
+  ownerUserId?: number | null;
+  /** 'private' needs an owner; defaults to 'common'. */
+  visibility?: ProjectVisibility;
 };
 
 type CreateProjectDependencies = {
   validatePath: (projectPath: string) => Promise<WorkspacePathValidationResult>;
   ensureWorkspaceDirectory: (projectPath: string) => Promise<void>;
-  persistProject: (projectPath: string, customName: string | null) => ProjectRepositoryRow;
+  persistProject: (
+    projectPath: string,
+    customName: string | null,
+    access: { ownerUserId: number | null; visibility: ProjectVisibility },
+  ) => ProjectRepositoryRow;
 };
 
 type ProjectApiView = {
@@ -24,6 +33,8 @@ type ProjectApiView = {
   customName: string | null;
   isArchived: boolean;
   isStarred: boolean;
+  visibility: ProjectVisibility;
+  ownerUserId: number | null;
   sessions: [];
   sessionMeta: {
     hasMore: false;
@@ -48,8 +59,8 @@ const defaultDependencies: CreateProjectDependencies = {
       });
     }
   },
-  persistProject: (projectPath: string, customName: string | null): ProjectRepositoryRow =>
-    projectsDb.createProject(projectPath, customName),
+  persistProject: (projectPath, customName, access): ProjectRepositoryRow =>
+    projectsDb.createProject(projectPath, customName, access),
 };
 
 function resolveDisplayName(customName: string | null | undefined, projectPath: string): string {
@@ -70,6 +81,8 @@ function mapProjectRowToApiView(projectRow: ProjectRepositoryRow): ProjectApiVie
     customName: projectRow.custom_project_name,
     isArchived: Boolean(projectRow.isArchived),
     isStarred: Boolean(projectRow.isStarred),
+    visibility: projectRow.visibility,
+    ownerUserId: projectRow.owner_user_id,
     sessions: [],
     sessionMeta: {
       hasMore: false,
@@ -106,7 +119,17 @@ export async function createProject(
   // Always a new project, even over a directory other projects already use:
   // a project is a name and a chat list, not its directory. The new one starts
   // with no chats; existing chats of the directory stay in their projects.
-  const projectRow = dependencies.persistProject(resolvedProjectPath, normalizedCustomName);
+  const ownerUserId = input.ownerUserId ?? null;
+  if (input.visibility === 'private' && ownerUserId === null) {
+    throw new AppError('A private project needs an owner', {
+      code: 'PROJECT_PRIVATE_NEEDS_OWNER',
+      statusCode: 400,
+    });
+  }
+  const projectRow = dependencies.persistProject(resolvedProjectPath, normalizedCustomName, {
+    ownerUserId,
+    visibility: input.visibility ?? 'common',
+  });
 
   return {
     outcome: 'created',
@@ -120,4 +143,25 @@ export async function createProject(
 export function updateProjectDisplayName(projectId: string, newDisplayName: unknown): void {
   const trimmed = typeof newDisplayName === 'string' ? newDisplayName.trim() : '';
   projectsDb.updateCustomProjectNameById(projectId, trimmed.length > 0 ? trimmed : null);
+}
+
+/**
+ * Makes a project common or private. Only its owner may: an ownerless
+ * (historic) project stays common, and nobody can hide a project from the
+ * people who were already working in it unless they added it.
+ */
+export function setProjectVisibility(projectId: string, userId: number, visibility: ProjectVisibility): ProjectApiView {
+  const project = projectsDb.getProjectById(projectId);
+  if (!project || !canViewProject(userId, project)) {
+    throw new AppError(`Project "${projectId}" was not found.`, { code: 'PROJECT_NOT_FOUND', statusCode: 404 });
+  }
+  if (!canChangeProjectVisibility(userId, project)) {
+    throw new AppError('Only the project owner can change who sees it', {
+      code: 'PROJECT_VISIBILITY_FORBIDDEN',
+      statusCode: 403,
+    });
+  }
+
+  projectsDb.updateProjectVisibilityById(projectId, visibility);
+  return mapProjectRowToApiView({ ...project, visibility });
 }

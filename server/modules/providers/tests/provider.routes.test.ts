@@ -26,7 +26,11 @@ async function withProviderServer(
   await writeFile(process.env.DATABASE_PATH, '');
   await initializeDatabase();
 
-  const app = express().use(express.json()).use('/api/providers', providerRouter);
+  // The real app mounts this router behind authentication, which sets req.user.
+  const app = express()
+    .use(express.json())
+    .use((req, _res, next) => { (req as Request & { user?: { id: number } }).user = { id: 1 }; next(); })
+    .use('/api/providers', providerRouter);
   app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof AppError) {
       res.status(error.statusCode).json({

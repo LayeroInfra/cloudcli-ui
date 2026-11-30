@@ -1,4 +1,5 @@
 import { getConnection } from '@/modules/database/connection.js';
+import { PROJECT_VISIBLE_TO_VIEWER_SQL } from '@/modules/database/repositories/projects.db.js';
 import type { SessionPinRecord } from '@/shared/index.js';
 
 /** Providers uses this repository to persist each authenticated user's session pins. */
@@ -14,8 +15,10 @@ export const sessionPinsDb = {
       LEFT JOIN projects ON projects.project_id = sessions.project_id
       WHERE session_pins.user_id = ? AND sessions.isArchived = 0
         AND COALESCE(projects.isArchived, 0) = 0
+        -- A pin outlives access: a project made private hides its pinned chats from others.
+        AND ${PROJECT_VISIBLE_TO_VIEWER_SQL}
       ORDER BY session_pins.pin_id DESC
-    `).all(userId) as SessionPinRecord[];
+    `).all(userId, userId) as SessionPinRecord[];
   },
 
   /** Repeated pin requests preserve order; unpinning and pinning again puts a session first. */

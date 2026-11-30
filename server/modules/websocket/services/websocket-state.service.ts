@@ -16,6 +16,26 @@ export const WS_OPEN_STATE = 1;
 export const connectedClients = new Set<RealtimeClientConnection>();
 
 /**
+ * The signed-in user of each chat connection, recorded when it opens, so a
+ * broadcast can skip connections whose user may not see what it is about.
+ */
+const connectionUserIds = new WeakMap<RealtimeClientConnection, number>();
+
+/** Called by the chat websocket handler when a connection opens. */
+export function setConnectionUserId(client: RealtimeClientConnection, userId: number | null): void {
+  if (userId !== null) {
+    connectionUserIds.set(client, userId);
+  }
+}
+
+/**
+ * Decides per connection whether a broadcast goes to it, given that
+ * connection's user id (null when unknown). Builders of session and project
+ * events pass one so a private project's activity reaches only its owner.
+ */
+export type BroadcastAudience = (userId: number | null) => boolean;
+
+/**
  * Sends one or more already-serialized payloads to every connected chat
  * client, walking `connectedClients` exactly once regardless of how many
  * payloads are given (a batch of session-upsert deltas sends all of them to
@@ -29,17 +49,29 @@ export const connectedClients = new Set<RealtimeClientConnection>();
  * `session-upsert-broadcast.service.ts` and by the providers module's
  * `side-questions.service.ts` (as the default `notify` for `ask`/`dismiss`).
  */
-export function broadcastToConnectedClients(payload: string | string[]): void {
+export function broadcastToConnectedClients(
+  payload: string | string[],
+  audience?: BroadcastAudience | BroadcastAudience[],
+): void {
   const payloads = Array.isArray(payload) ? payload : [payload];
   if (payloads.length === 0) {
     return;
   }
 
+  // One audience for all payloads, or one per payload (a batch of sessions
+  // from different projects).
+  const audienceFor = (index: number): BroadcastAudience | undefined =>
+    Array.isArray(audience) ? audience[index] : audience;
+
   connectedClients.forEach((client) => {
     if (client.readyState === WS_OPEN_STATE) {
-      for (const item of payloads) {
-        client.send(item);
-      }
+      const userId = connectionUserIds.get(client) ?? null;
+      payloads.forEach((item, index) => {
+        const isAudience = audienceFor(index);
+        if (!isAudience || isAudience(userId)) {
+          client.send(item);
+        }
+      });
     }
   });
 }

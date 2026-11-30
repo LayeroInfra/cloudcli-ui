@@ -9,6 +9,7 @@ import type { ServerEvent,
   LoadingProgress,
   Project,
   ProjectSession,
+  ProjectVisibility,
   SettingsMainTab,IsSessionProcessing } from '@/shared/types';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
@@ -42,6 +43,8 @@ type SessionUpsertedEvent = ServerEvent & {
     fullPath: string;
     displayName: string;
     isStarred: boolean;
+    visibility?: ProjectVisibility;
+    ownerUserId?: number | null;
   } | null;
 };
 
@@ -832,6 +835,8 @@ export function useProjectsState({
             fullPath: upsert.project.fullPath,
             displayName: upsert.project.displayName,
             isStarred: upsert.project.isStarred,
+            visibility: upsert.project.visibility,
+            ownerUserId: upsert.project.ownerUserId,
             sessions: [],
             sessionMeta: { hasMore: false, total: 0 },
           } as Project;

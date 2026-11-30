@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
+import { canViewSession } from '@/modules/workspace-access/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
@@ -315,7 +316,7 @@ export const sessionsService = {
    * This is intentionally status-only: callers that only need sidebar activity
    * indicators should not attach to chat streams or request replayed messages.
    */
-  async listRunningSessions(): Promise<RunningSessionEntry[]> {
+  async listRunningSessions(viewerUserId?: number): Promise<RunningSessionEntry[]> {
     const entries: RunningSessionEntry[] = chatRunRegistry.listRunningRuns();
     const runningById = new Map(entries.map((entry) => [entry.sessionId, entry]));
 
@@ -363,14 +364,21 @@ export const sessionsService = {
       runningById.set(session.session_id, entries[entries.length - 1]);
     }
 
-    return entries;
+    if (viewerUserId === undefined) {
+      return entries;
+    }
+    // Even that a session in a project you cannot see is busy is not yours to know.
+    return entries.filter((entry) => {
+      const session = sessionsDb.getSessionById(entry.sessionId);
+      return !session || canViewSession(viewerUserId, session);
+    });
   },
 
   /**
    * Returns the active conversation feed in true global activity order.
    */
-  listRecentSessions(limit: number, offset: number): RecentSessionsPage {
-    const page = sessionsDb.getRecentSessionsPage(limit, offset);
+  listRecentSessions(limit: number, offset: number, viewerUserId?: number): RecentSessionsPage {
+    const page = sessionsDb.getRecentSessionsPage(limit, offset, viewerUserId);
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectForSession>>();
     const conversations = page.sessions.map((session) => {
       const projectPath = session.project_path?.trim() ? session.project_path : null;
@@ -878,8 +886,8 @@ export const sessionsService = {
    * Returns archived sessions with enough project metadata for the sidebar to
    * group, filter, open, and restore them without a per-row follow-up query.
    */
-  listArchivedSessions(): ArchivedSessionListItem[] {
-    const archivedSessions = sessionsDb.getArchivedSessions();
+  listArchivedSessions(viewerUserId?: number): ArchivedSessionListItem[] {
+    const archivedSessions = sessionsDb.getArchivedSessions(viewerUserId);
     const projectCache = new Map<string, ReturnType<typeof projectsDb.getProjectForSession>>();
 
     return archivedSessions.map((session) => {

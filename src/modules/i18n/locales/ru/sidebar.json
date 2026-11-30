@@ -1,6 +1,10 @@
 {
   "projects": {
     "title": "Проекты",
+    "makePrivate": "Сделать личным",
+    "makeCommon": "Открыть всем",
+    "privateHint": "Личный: проект и его чаты видите только вы",
+    "visibilityError": "Не удалось изменить, кто видит проект.",
     "newProject": "Новый проект",
     "deleteProject": "Убрать проект",
     "renameProject": "Переименовать проект",

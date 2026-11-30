@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { api } from '@/shared/api';
 import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
-import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
+import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectVisibility, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
 import {
   filterProjects,
   getAllSessions,
@@ -904,6 +904,25 @@ export function useSidebarController({
     [paletteOps],
   );
 
+  // Owner only (the menu offers it to the owner, the server refuses anyone
+  // else). The refetch moves the project's lock icon and, for other users,
+  // makes it disappear on their next project load.
+  const setProjectVisibility = useCallback(
+    async (project: Project, visibility: ProjectVisibility) => {
+      try {
+        const response = await api.setProjectVisibility(project.projectId, visibility);
+        if (response.ok) {
+          await paletteOps.refreshProjects();
+        } else {
+          console.error(t('projects.visibilityError', 'Could not change who sees this project.'), response.status);
+        }
+      } catch (error) {
+        console.error('Error changing project visibility:', error);
+      }
+    },
+    [paletteOps, t],
+  );
+
   const showDeleteSessionConfirmation = useCallback(
     (sessionId: string, sessionTitle: string) => {
       setPendingDeletion({ kind: 'session', sessionId, sessionTitle });
@@ -1348,6 +1367,7 @@ export function useSidebarController({
     updateRenameDraft,
     cancelRename,
     saveProjectName,
+    setProjectVisibility,
     showDeleteSessionConfirmation,
     archiveSession,
     confirmDeleteSession,

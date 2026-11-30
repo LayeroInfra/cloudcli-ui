@@ -1,5 +1,5 @@
 import { getConnection } from '@/modules/database/connection.js';
-import { projectsDb } from '@/modules/database/repositories/projects.db.js';
+import { PROJECT_VISIBLE_TO_VIEWER_SQL, projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { normalizeProjectPath } from '@/shared/index.js';
 import type { ClearedContextSegment, SessionForkAncestor } from '@/shared/index.js';
 
@@ -708,12 +708,17 @@ export const sessionsDb = {
    * and correctly ordered across projects instead of flattening only the
    * per-project slices already loaded by the client.
    */
-  getRecentSessionsPage(limit: number, offset: number): RecentSessionsPage {
+  getRecentSessionsPage(limit: number, offset: number, viewerUserId?: number): RecentSessionsPage {
     const db = getConnection();
+    // With a viewer, sessions of projects that user may not see are left out
+    // before paginating, so pages stay full and totals honest.
+    const filtered = viewerUserId !== undefined;
     const visibilityClause = `
       sessions.isArchived = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
+      ${filtered ? `AND ${PROJECT_VISIBLE_TO_VIEWER_SQL}` : ''}
     `;
+    const viewerParams = filtered ? [viewerUserId] : [];
     const rows = db
       .prepare(
         `SELECT sessions.*
@@ -724,7 +729,7 @@ export const sessionsDb = {
                   sessions.session_id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(limit, offset) as SessionRow[];
+      .all(...viewerParams, limit, offset) as SessionRow[];
     const countRow = db
       .prepare(
         `SELECT COUNT(*) AS count
@@ -732,7 +737,7 @@ export const sessionsDb = {
          LEFT JOIN projects ON projects.project_id = sessions.project_id
          WHERE ${visibilityClause}`
       )
-      .get() as { count: number } | undefined;
+      .get(...viewerParams) as { count: number } | undefined;
 
     return {
       sessions: normalizeSessionRows(rows),
@@ -744,16 +749,18 @@ export const sessionsDb = {
    * Archived rows are intentionally queried separately so the caller can render
    * them in a dedicated view without reintroducing them into active session lists.
    */
-  getArchivedSessions(): SessionRow[] {
+  getArchivedSessions(viewerUserId?: number): SessionRow[] {
     const db = getConnection();
+    const filtered = viewerUserId !== undefined;
     const rows = db
       .prepare(
-        `SELECT ${SESSION_ROW_COLUMNS}
+        `SELECT ${SESSION_ROW_COLUMNS.split(', ').map((column) => `sessions.${column}`).join(', ')}
          FROM sessions
-         WHERE isArchived = 1
-         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
+         LEFT JOIN projects ON projects.project_id = sessions.project_id
+         WHERE sessions.isArchived = 1 ${filtered ? `AND ${PROJECT_VISIBLE_TO_VIEWER_SQL}` : ''}
+         ORDER BY datetime(COALESCE(sessions.updated_at, sessions.created_at)) DESC, sessions.session_id DESC`
       )
-      .all() as SessionRow[];
+      .all(...(filtered ? [viewerUserId] : [])) as SessionRow[];
 
     return normalizeSessionRows(rows);
   },

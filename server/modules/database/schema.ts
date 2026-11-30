@@ -94,6 +94,8 @@ CREATE TABLE IF NOT EXISTS notification_channel_endpoints (
  * (`sessions.project_id`). The earliest registered active project of a path
  * is that path's home project: sessions found on disk without an owning
  * project (CLI runs, history from before projects had ids) land there.
+ * Access: a project is visible to a user when it is common or theirs, and its
+ * sessions inherit that (modules/workspace-access).
  */
 export const PROJECTS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS projects (
@@ -101,7 +103,14 @@ CREATE TABLE IF NOT EXISTS projects (
     project_path TEXT NOT NULL,
     custom_project_name TEXT DEFAULT NULL,
     isStarred BOOLEAN DEFAULT 0,
-    isArchived BOOLEAN DEFAULT 0
+    isArchived BOOLEAN DEFAULT 0,
+    -- 'common': every Workspace user sees the project and its chats.
+    -- 'private': only owner_user_id does. Projects are common by default.
+    visibility TEXT NOT NULL DEFAULT 'common',
+    -- Who added the project; NULL for projects from before owners were
+    -- recorded and for directories registered by indexing. Only the owner
+    -- can change visibility, so an ownerless project stays common.
+    owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 `;
 

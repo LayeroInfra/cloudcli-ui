@@ -2,7 +2,8 @@ import path from 'node:path';
 
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { generateDisplayName } from '@/modules/projects/index.js';
-import { broadcastToConnectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { canViewProject } from '@/modules/workspace-access/index.js';
+import { broadcastToConnectedClients, type BroadcastAudience } from '@/modules/websocket/services/websocket-state.service.js';
 import type { SessionUpsertedEvent } from '@/shared/types.js';
 
 /**
@@ -61,17 +62,31 @@ async function buildSessionUpsertedEvent(
         fullPath: project.project_path,
         displayName,
         isStarred: Boolean(project.isStarred),
+        visibility: project.visibility,
+        ownerUserId: project.owner_user_id,
       }
       : null,
     timestamp: new Date().toISOString(),
   };
 }
 
+/** Who receives a session's upsert: the users who can see its project. */
+function audienceOf(event: SessionUpsertedEvent): BroadcastAudience {
+  const project = event.project;
+  if (!project) {
+    return () => true;
+  }
+  return (userId) => canViewProject(userId, {
+    visibility: project.visibility,
+    owner_user_id: project.ownerUserId,
+  });
+}
+
 /** Announces one session. Used by the chat run registry when a run reports its provider-native id. */
 export async function broadcastSessionUpserted(sessionIdOrProviderSessionId: string): Promise<void> {
   const event = await buildSessionUpsertedEvent(sessionIdOrProviderSessionId);
   if (event) {
-    broadcastToConnectedClients(JSON.stringify(event));
+    broadcastToConnectedClients(JSON.stringify(event), audienceOf(event));
   }
 }
 
@@ -84,14 +99,16 @@ export async function broadcastSessionUpsertedBatch(
   sessionIds: Iterable<string>,
 ): Promise<void> {
   const payloads: string[] = [];
+  const audiences: BroadcastAudience[] = [];
   for (const sessionId of sessionIds) {
     const event = await buildSessionUpsertedEvent(sessionId);
     if (event) {
       payloads.push(JSON.stringify(event));
+      audiences.push(audienceOf(event));
     }
   }
 
-  broadcastToConnectedClients(payloads);
+  broadcastToConnectedClients(payloads, audiences);
 }
 
 /** @internal Exported for the broadcast tests, which assert the payload shape directly. */

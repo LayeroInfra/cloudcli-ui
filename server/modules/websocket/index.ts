@@ -1,4 +1,7 @@
 export { WS_OPEN_STATE, connectedClients, broadcastToConnectedClients } from './services/websocket-state.service.js';
+// BroadcastAudience: the providers module's side-question events pass one, so
+// a private project's activity reaches only the users who can see it.
+export type { BroadcastAudience } from './services/websocket-state.service.js';
 export { createWebSocketServer } from './services/websocket-server.service.js';
 export { chatRunRegistry, onRunSettled } from './services/chat-run-registry.service.js';
 // Consumed by the providers module's sessions watcher, which announces the

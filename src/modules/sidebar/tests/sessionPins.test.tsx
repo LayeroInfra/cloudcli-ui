@@ -52,6 +52,7 @@ const listProps: SidebarProjectListProps = {
   onLoadMoreSessions: noop, loadingMoreProjects: new Set(),
   onToggleProject: noop, onProjectSelect: noop,
   onStartEditingProject: noop, onCancelEditingProject: noop, onSaveProjectName: noop, onDeleteProject: noop,
+  currentUserId: null, onSetProjectVisibility: noop,
   onSessionSelect: noop, onNewSession: noop, sessionSelection: null, onSetSessionSelection: noop,
   onToggleSessionSelected: noop, onCancelSessionSelection: noop, onDeleteSelectedSessions: noop, t,
 };

@@ -1,10 +1,11 @@
 import express from 'express';
 
-import { createProject, updateProjectDisplayName } from '@/modules/projects/services/project-management.service.js';
+import { createProject, setProjectVisibility, updateProjectDisplayName } from '@/modules/projects/services/project-management.service.js';
 import { createProjectCloneRouter } from '@/modules/projects/project-clone.routes.js';
 import { createPendingCloneRequests } from '@/modules/projects/services/project-clone-request.service.js';
 import { startCloneProject } from '@/modules/projects/services/project-clone.service.js';
 import { getProjectTaskMaster } from '@/modules/projects/services/projects-has-taskmaster.service.js';
+import type { ProjectVisibility } from '@/shared/types.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
 import { getArchivedProjectsWithSessions, getProjectSessionsPage, getProjectsWithSessions } from '@/modules/projects/services/projects-with-sessions-fetch.service.js';
 import { deleteOrArchiveProject, restoreArchivedProject } from '@/modules/projects/services/project-delete.service.js';
@@ -18,6 +19,28 @@ import { applyLegacyStarredProjectIds, toggleProjectStar } from '@/modules/proje
 const PENDING_CLONE_REQUEST_TTL_MS = 60_000;
 
 const router = express.Router();
+
+/** The signed-in user (set by authenticateToken); listings are filtered for them. */
+function readViewerUserId(req: express.Request): number | undefined {
+  const id = (req as express.Request & { user?: { id?: unknown } }).user?.id;
+  if (typeof id === 'number') return id;
+  if (typeof id === 'string' && /^\d+$/.test(id)) return Number(id);
+  return undefined;
+}
+
+function requireViewerUserId(req: express.Request): number {
+  const userId = readViewerUserId(req);
+  if (userId === undefined) {
+    throw new AppError('Authenticated user is required', { code: 'AUTH_REQUIRED', statusCode: 401 });
+  }
+  return userId;
+}
+
+function parseVisibility(value: unknown, required: boolean): ProjectVisibility | undefined {
+  if (value === undefined && !required) return undefined;
+  if (value === 'common' || value === 'private') return value;
+  throw new AppError("visibility must be 'common' or 'private'", { code: 'INVALID_VISIBILITY', statusCode: 400 });
+}
 
 function readQueryStringValue(value: unknown): string {
   if (typeof value === 'string') {
@@ -67,6 +90,7 @@ router.get(
     const sessionsLimit = readOptionalNumericQueryValue(req.query.sessionsLimit) ?? undefined;
     const sessionsOffset = readOptionalNumericQueryValue(req.query.sessionsOffset) ?? undefined;
     const projects = await getProjectsWithSessions({
+      viewerUserId: requireViewerUserId(req),
       skipSynchronization,
       sessionsLimit,
       sessionsOffset,
@@ -77,8 +101,8 @@ router.get(
 
 router.get(
   '/archived',
-  asyncHandler(async (_req, res) => {
-    const projects = await getArchivedProjectsWithSessions();
+  asyncHandler(async (req, res) => {
+    const projects = await getArchivedProjectsWithSessions({ viewerUserId: requireViewerUserId(req) });
     res.json(createApiSuccessResponse({ projects }));
   }),
 );
@@ -119,6 +143,8 @@ router.post(
     const projectCreationResult = await createProject({
       projectPath,
       customName,
+      ownerUserId: readViewerUserId(req) ?? null,
+      visibility: parseVisibility(requestBody.visibility, false),
     });
 
     res.json({
@@ -169,6 +195,16 @@ router.put('/:projectId/rename', (req, res) => {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to rename project' });
   }
 });
+
+router.put(
+  '/:projectId/visibility',
+  asyncHandler(async (req, res) => {
+    const projectId = typeof req.params.projectId === 'string' ? req.params.projectId : '';
+    const visibility = parseVisibility((req.body as Record<string, unknown> | undefined)?.visibility, true) as ProjectVisibility;
+    const project = setProjectVisibility(projectId, requireViewerUserId(req), visibility);
+    res.json(createApiSuccessResponse({ project }));
+  }),
+);
 
 router.post(
   '/:projectId/toggle-star',

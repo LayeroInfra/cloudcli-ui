@@ -92,6 +92,8 @@ const listProps = (
   onCancelEditingProject: noop,
   onSaveProjectName: noop,
   onDeleteProject: noop,
+  currentUserId: null,
+  onSetProjectVisibility: noop,
   onSessionSelect: noop,
   onArchiveSession: noop,
   onDeleteSession: noop,

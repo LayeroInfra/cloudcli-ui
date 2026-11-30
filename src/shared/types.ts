@@ -133,11 +133,18 @@ export type Project = {
   fullPath: string;
   path?: string;
   isStarred?: boolean;
+  /** Who sees the project; absent in payloads from servers before phase 1.2 (treated as common). */
+  visibility?: ProjectVisibility;
+  /** The user who added it; only that user is offered the visibility switch. Null for historic projects. */
+  ownerUserId?: number | null;
   sessions?: ProjectSession[];
   sessionMeta?: ProjectSessionMeta;
   taskmaster?: ProjectTaskmasterInfo;
   [key: string]: unknown;
 };
+
+/** Who sees a Workspace project and its chats: everyone ('common') or its owner ('private'). */
+export type ProjectVisibility = 'common' | 'private';
 
 /** Progress payload streamed while the backend enumerates projects, used to drive the sidebar loading bar. */
 export type LoadingProgress = {
@@ -1783,6 +1790,10 @@ export type SidebarProjectListProps = SessionRowActions & {
   onCancelEditingProject: () => void;
   onSaveProjectName: (projectId: string, nextName: string) => void;
   onDeleteProject: (project: Project) => void;
+  /** The signed-in user; the visibility switch is shown on that user's own projects only. */
+  currentUserId: number | null;
+  /** Makes a project private or common again (owner only; the server enforces it too). */
+  onSetProjectVisibility: (project: Project, visibility: ProjectVisibility) => void;
   onSessionSelect: (session: SessionWithProvider, projectName: string) => void;
   onNewSession: (project: Project) => void;
   /** The project whose session list is in bulk-selection mode and the rows ticked in it, or null while no list is selecting. */
