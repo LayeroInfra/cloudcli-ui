@@ -9,7 +9,7 @@ import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
-import { attributeUserMessages } from '@/modules/providers/services/session-turn-attribution.service.js';
+import { attributeUserMessages, readJournalHistory } from '@/modules/providers/services/session-journal.service.js';
 import type {
   BackgroundTaskSummary,
   ClearedContextSegment,
@@ -807,6 +807,45 @@ export const sessionsService = {
         limit: requestedLimit,
         tokenUsage,
       };
+    }
+
+    // No provider transcript (gone from disk, or the session was detached
+    // from it) but Workspace journaled the conversation: read it from there.
+    // Not while a run is going: a brand-new session also has no provider id
+    // until its first run announces one, and its live stream is the truth.
+    if (!session.provider_session_id && chatRunRegistry.getRun(sessionId)?.status !== 'running') {
+      const journal = readJournalHistory(sessionId, provider);
+      if (journal.length > 0) {
+        const { page, hasMore } = sliceTailPage(journal, requestedLimit, Math.max(0, requestedOffset));
+        return {
+          messages: page,
+          total: journal.length,
+          hasMore,
+          offset: requestedOffset,
+          limit: requestedLimit,
+          tokenUsage: null,
+        };
+      }
+    }
+
+    // The session lost a transcript earlier and has run since: what came
+    // before the loss is read from the journal, ahead of the new transcript.
+    const lossTimes = sessionsDb.getTranscriptLossTimes(sessionId);
+    if (lossTimes.length > 0) {
+      const lostPart = readJournalHistory(sessionId, provider, { until: lossTimes[lossTimes.length - 1] });
+      if (lostPart.length > 0) {
+        const current = await readCurrentContextHistory(session, null, 0);
+        const messages = [...lostPart, ...attributeUserMessages(sessionId, current.messages)];
+        const { page, hasMore } = sliceTailPage(messages, requestedLimit, Math.max(0, requestedOffset));
+        return {
+          ...current,
+          messages: page,
+          total: messages.length,
+          hasMore,
+          offset: requestedOffset,
+          limit: requestedLimit,
+        };
+      }
     }
 
     const current = await readCurrentContextHistory(session, requestedLimit, requestedOffset);

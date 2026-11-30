@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, sessionTurnsDb, sessionsDb } from '@/modules/database/index.js';
 
 // Each provider synchronizer resolves `os.homedir()` when the registry module is
 // first imported, so HOME has to point at an empty fixture home *before* that
@@ -103,5 +103,41 @@ test('synchronizeSessions keeps sessions that have no transcript path yet', asyn
     assert.equal(result.prunedOrphans, 0);
     assert.ok(sessionsDb.getSessionById('pending-app-session'));
     assert.ok(sessionsDb.getSessionById('opencode-session'));
+  });
+});
+
+test('a journaled chat whose transcript was deleted is detached and read back from the journal', async () => {
+  await withIsolatedDatabase(async (workspace) => {
+    const transcriptDirectory = path.join(workspace, 'transcripts');
+    await mkdir(transcriptDirectory, { recursive: true });
+    const deletedPath = path.join(transcriptDirectory, 'journaled.jsonl');
+
+    sessionsDb.createSession('journaled-session', 'claude', PROJECT_PATH, 'Kept', undefined, undefined, deletedPath);
+    const turnId = sessionTurnsDb.record({ sessionId: 'journaled-session', userId: null, source: 'chat', content: 'plan the release', attachmentCount: 0 });
+    sessionTurnsDb.recordReply(turnId, 'Here is the plan.');
+
+    const result = await sessionSynchronizerService.synchronizeSessions();
+    assert.equal(result.prunedOrphans, 0);
+    const kept = sessionsDb.getSessionById('journaled-session');
+    assert.ok(kept, 'a chat Workspace journaled must survive its transcript');
+    assert.equal(kept.jsonl_path, null);
+    assert.equal(kept.provider_session_id, null);
+
+    const { sessionsService } = await import('@/modules/providers/services/sessions.service.js');
+    const history = await sessionsService.fetchHistory('journaled-session', { limit: null, offset: 0 });
+    assert.deepEqual(
+      history.messages.map((message) => [message.role, message.content, message.fromJournal]),
+      [['user', 'plan the release', true], ['assistant', 'Here is the plan.', true]],
+    );
+
+    // The next turn runs on a new transcript; the lost part stays in front of it.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const newPath = path.join(transcriptDirectory, 'next.jsonl');
+    await writeFile(newPath, `${JSON.stringify({ type: 'user', uuid: 'u2', sessionId: 'next-provider', timestamp: new Date().toISOString(), message: { role: 'user', content: 'and the follow-up' } })}\n`);
+    sessionsDb.assignProviderSessionId('journaled-session', 'next-provider');
+    sessionsDb.createSession('next-provider', 'claude', PROJECT_PATH, undefined, undefined, undefined, newPath);
+    const after = await sessionsService.fetchHistory('journaled-session', { limit: null, offset: 0 });
+    assert.deepEqual(after.messages.slice(0, 2).map((message) => message.content), ['plan the release', 'Here is the plan.']);
+    assert.ok(after.messages.some((message) => message.content === 'and the follow-up' && !message.fromJournal), 'the new transcript follows the journaled part');
   });
 });

@@ -382,6 +382,49 @@ export const sessionsDb = {
   },
 
   /**
+   * Detaches a session whose transcript is gone from disk but whose
+   * conversation Workspace still holds in its journal (1.4b). Like
+   * `detachProviderSession`, but leaves `updated_at` alone: nothing happened
+   * in the conversation, so it must not jump to the top of Recent.
+   */
+  detachLostTranscript(sessionId: string): void {
+    const db = getConnection();
+    db.transaction(() => {
+      const row = db
+        .prepare('SELECT provider, provider_session_id, jsonl_path FROM sessions WHERE session_id = ?')
+        .get(sessionId) as { provider: string; provider_session_id: string | null; jsonl_path: string | null } | undefined;
+      // The loss is recorded as an earlier part of the conversation, so once
+      // the next turn starts a new transcript the journal still supplies
+      // everything that came before (see getTranscriptLossTimes).
+      if (row?.provider_session_id) {
+        this.markProviderSessionSuperseded({
+          providerSessionId: row.provider_session_id,
+          provider: row.provider,
+          sessionId,
+          jsonlPath: row.jsonl_path,
+          reason: 'transcript_lost',
+          createdAt: new Date().toISOString(),
+        });
+      }
+      db.prepare('UPDATE sessions SET provider_session_id = NULL, jsonl_path = NULL WHERE session_id = ?').run(sessionId);
+    })();
+  },
+
+  /**
+   * When a session lost its transcripts (1.4b), oldest first, as ISO times.
+   * The providers module reads the journaled turns up to the latest of these
+   * from the journal, and the rest from the current transcript.
+   */
+  getTranscriptLossTimes(sessionId: string): string[] {
+    const rows = getConnection().prepare(
+      `SELECT created_at FROM superseded_provider_sessions
+       WHERE session_id = ? AND reason = 'transcript_lost'
+       ORDER BY created_at ASC, rowid ASC`,
+    ).all(sessionId) as Array<{ created_at: string }>;
+    return rows.map((row) => normalizeTimestamp(row.created_at) ?? row.created_at);
+  },
+
+  /**
    * Detaches a session from its provider session so the next run starts a new
    * one.
    *
@@ -467,19 +510,28 @@ export const sessionsDb = {
     provider: string;
     sessionId: string;
     jsonlPath: string | null;
-    /** Defaults to 'edit': a discarded version, never read back as history. */
-    reason?: 'edit' | 'context_cleared';
+    /**
+     * Defaults to 'edit': a discarded version, never read back as history.
+     * 'transcript_lost': the file is gone; its part is read from the journal.
+     */
+    reason?: 'edit' | 'context_cleared' | 'transcript_lost';
+    /**
+     * ISO time to record instead of SQLite's to-the-second CURRENT_TIMESTAMP.
+     * A transcript loss passes one: the journal splits turns at this instant,
+     * and a turn started later in the same second belongs after it.
+     */
+    createdAt?: string;
   }): void {
     const db = getConnection();
     db.prepare(
-      `INSERT INTO superseded_provider_sessions (provider_session_id, provider, session_id, jsonl_path, reason)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO superseded_provider_sessions (provider_session_id, provider, session_id, jsonl_path, reason, created_at)
+       VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
        ON CONFLICT(provider_session_id, provider) DO UPDATE SET
          session_id = excluded.session_id,
          jsonl_path = excluded.jsonl_path,
          reason = excluded.reason,
-         created_at = CURRENT_TIMESTAMP`
-    ).run(input.providerSessionId, input.provider, input.sessionId, input.jsonlPath, input.reason ?? 'edit');
+         created_at = excluded.created_at`
+    ).run(input.providerSessionId, input.provider, input.sessionId, input.jsonlPath, input.reason ?? 'edit', input.createdAt ?? null);
   },
 
   /**
