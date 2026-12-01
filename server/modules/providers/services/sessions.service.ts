@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { projectsDb, sessionPinsDb, sessionsDb } from '@/modules/database/index.js';
 import { canViewSession } from '@/modules/workspace-access/index.js';
+import { ensureSessionTranscripts } from '@/modules/workspace-vault/index.js';
 import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
@@ -766,6 +767,11 @@ export const sessionsService = {
     sessionId: string,
     options: Pick<FetchHistoryOptions, 'limit' | 'offset'> = {},
   ): Promise<FetchHistoryResult> {
+    // A transcript missing here is put back from the Workspace database
+    // before reading, so the history is the full one, not the journal (1.6).
+    await ensureSessionTranscripts(sessionId).catch((error) => {
+      console.warn('[sessions] Could not restore the session transcript:', (error as Error).message);
+    });
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
       throw new AppError(`Session "${sessionId}" was not found.`, {

@@ -15,6 +15,7 @@ import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.
 import { connectedClients, setConnectionUserId, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import { canViewSession } from '@/modules/workspace-access/index.js';
 import { buildProjectContextPrompt } from '@/modules/projects/index.js';
+import { ensureSessionTranscripts } from '@/modules/workspace-vault/index.js';
 import { resolveWorkspaceIdentityEnv } from '@/modules/websocket/services/workspace-identity.service.js';
 import {
   getGlobalImageAssetsDir,
@@ -333,6 +334,12 @@ async function dispatchRun(
     // be taken back. Inside the try so a rewind that throws still releases the
     // run instead of leaving the session processing forever.
     await beforeRun?.(run);
+    // The provider resumes from its own transcript file; when it is missing
+    // here (another account's home, another server) it is put back from the
+    // Workspace database first, so the turn continues the conversation (1.6).
+    await ensureSessionTranscripts(sessionId).catch((error) => {
+      console.warn('[Chat] Could not restore the session transcript:', (error as Error).message);
+    });
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
