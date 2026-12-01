@@ -349,6 +349,33 @@ CREATE TABLE IF NOT EXISTS project_context (
 );
 `;
 
+/**
+ * Phase 1.6: Workspace's own copy of every provider transcript, so a session
+ * can always be continued — after the provider account changes, on another
+ * server, under another path — from this one database. The provider keeps
+ * reading and writing its own file; this copy is what puts the file back
+ * where the provider looks for it when it is missing.
+ */
+export const PROVIDER_TRANSCRIPTS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS provider_transcripts (
+    provider TEXT NOT NULL,
+    provider_session_id TEXT NOT NULL,
+    -- The app session it belongs to. Deleting the session in Workspace
+    -- deletes its copies; a file gone from disk alone never does.
+    session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    -- Where the file sat under the provider's home (CLAUDE_CONFIG_DIR, CODEX_HOME).
+    relative_path TEXT NOT NULL,
+    -- gzip of the file.
+    content BLOB NOT NULL,
+    byte_size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    -- The source file's mtime (ms) when captured, so an unchanged file is not re-read.
+    source_mtime_ms INTEGER NOT NULL,
+    captured_at TEXT NOT NULL,
+    PRIMARY KEY (provider, provider_session_id)
+);
+`;
+
 /** Database initialization and migrations create the per-user session bookmarks. */
 export const SESSION_PINS_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS session_pins (

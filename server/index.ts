@@ -57,6 +57,7 @@ import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
 import { worktreesRoutes } from './modules/worktrees/index.js';
 import { createWorkspaceAccessGuard, createWorkspaceAccessRouter } from './modules/workspace-access/index.js';
+import { startTranscriptVault, stopTranscriptVault } from './modules/workspace-vault/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
@@ -493,6 +494,9 @@ async function startServer() {
 
             // Start watching the projects folder for changes
             await initializeSessionsWatcher();
+            // Keeps every provider transcript copied into the Workspace
+            // database, so sessions survive account and server changes (1.6).
+            startTranscriptVault();
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
@@ -505,6 +509,7 @@ async function startServer() {
 
         await closeSessionsWatcher();
         closeScheduledMessageDispatcher();
+        stopTranscriptVault();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
             try {

@@ -28,6 +28,9 @@ export type { SessionTurnRecord, SessionTurnReplyRecord } from '@/modules/databa
 // projectContextDb: the projects module edits a project's shared context; the websocket module gives it to every run (phase 1.5).
 export { projectContextDb } from '@/modules/database/repositories/project-context.db.js';
 export type { ProjectContextRecord } from '@/modules/database/repositories/project-context.db.js';
+// providerTranscriptsDb: the workspace-vault module's copy of every provider transcript (phase 1.6).
+export { providerTranscriptsDb } from '@/modules/database/repositories/provider-transcripts.db.js';
+export type { ProviderTranscriptRecord } from '@/modules/database/repositories/provider-transcripts.db.js';
 export { userDb } from '@/modules/database/repositories/users.js';
 // userPreferencesDb: used by the User module to persist the settings that used to live in browser localStorage.
 export { userPreferencesDb } from '@/modules/database/repositories/user-preferences.db.js';

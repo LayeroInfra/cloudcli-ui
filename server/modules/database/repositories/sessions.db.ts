@@ -535,6 +535,48 @@ export const sessionsDb = {
   },
 
   /**
+   * Every transcript file a session reads its history from — its current one
+   * and the earlier parts its context was cleared off — for the
+   * workspace-vault module, which keeps a copy of each (phase 1.6). Only
+   * providers whose transcript is one file (Claude, Codex).
+   */
+  listTranscriptLocations(): Array<{
+    session_id: string;
+    provider: string;
+    provider_session_id: string;
+    project_path: string | null;
+    jsonl_path: string;
+  }> {
+    return getConnection().prepare(`
+      SELECT session_id, provider, provider_session_id, project_path, jsonl_path
+      FROM sessions
+      WHERE jsonl_path IS NOT NULL AND jsonl_path <> '' AND provider_session_id IS NOT NULL
+        AND provider IN ('claude', 'codex')
+      UNION ALL
+      SELECT superseded.session_id, superseded.provider, superseded.provider_session_id, sessions.project_path, superseded.jsonl_path
+      FROM superseded_provider_sessions AS superseded
+      JOIN sessions ON sessions.session_id = superseded.session_id
+      WHERE superseded.reason = 'context_cleared' AND superseded.jsonl_path IS NOT NULL AND superseded.jsonl_path <> ''
+        AND superseded.provider IN ('claude', 'codex')
+    `).all() as Array<{ session_id: string; provider: string; provider_session_id: string; project_path: string | null; jsonl_path: string }>;
+  },
+
+  /**
+   * Points a session, or an earlier part of it, at a transcript the
+   * workspace-vault module just put back on disk (phase 1.6), possibly at a
+   * different place than before (another account's home, another server).
+   */
+  setTranscriptPath(sessionId: string, providerSessionId: string, provider: string, jsonlPath: string): void {
+    const db = getConnection();
+    db.transaction(() => {
+      db.prepare('UPDATE sessions SET jsonl_path = ? WHERE session_id = ? AND provider_session_id = ?')
+        .run(jsonlPath, sessionId, providerSessionId);
+      db.prepare('UPDATE superseded_provider_sessions SET jsonl_path = ? WHERE session_id = ? AND provider_session_id = ? AND provider = ?')
+        .run(jsonlPath, sessionId, providerSessionId, provider);
+    })();
+  },
+
+  /**
    * Fills in the transcript path of a provider session a session has left,
    * when it was left before the indexer had seen its file.
    *

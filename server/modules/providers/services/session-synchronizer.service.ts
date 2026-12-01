@@ -2,6 +2,7 @@ import path from 'node:path';
 import { access } from 'node:fs/promises';
 
 import { scanStateDb, sessionTurnsDb, sessionsDb } from '@/modules/database/index.js';
+import { ensureSessionTranscripts } from '@/modules/workspace-vault/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import type { LLMProvider } from '@/shared/types.js';
 
@@ -50,6 +51,13 @@ const pruneOrphanedSessions = async (): Promise<number> => {
     }
 
     if (!directoryExists) {
+      continue;
+    }
+
+    // The Workspace database holds a copy: put the file back instead of
+    // losing the session (1.6). Deleting a session is done in Workspace,
+    // never by a file vanishing.
+    if (await ensureSessionTranscripts(sessionId).catch(() => false)) {
       continue;
     }
 
