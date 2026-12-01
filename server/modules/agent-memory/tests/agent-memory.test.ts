@@ -112,3 +112,36 @@ test('an empty or missing projects directory gives an empty map', async () => {
     assert.deepEqual(map.stores, []);
   });
 });
+
+test('a memory projection reads what a Claude session loads, read-only and size-limited', async () => {
+  await withClaudeHome(async (home) => {
+    const service = createAgentMemoryService(() => home);
+    assert.equal(await service.readMemoryProjection('/srv/none'), null, 'no memory, no projection');
+
+    const memory = path.join(home, 'projects', '-srv-my-app', 'memory');
+    await mkdir(memory, { recursive: true });
+    await writeFile(path.join(home, 'secret.md'), 'outside the memory directory');
+    await writeFile(path.join(memory, 'MEMORY.md'), [
+      '- [VM limits](vm-limits.md) — 3.8GB RAM',
+      '- [Escape](../../../secret.md) — must not be followed',
+      '- [Missing](missing.md) — gone',
+    ].join('\n'));
+    await writeFile(path.join(memory, 'vm-limits.md'), fact('vm-limits', 'project', 'Builds run on the Mac only.'));
+
+    // '/srv/my.app' and '/srv/my-app' map to the same store, as in Claude Code.
+    const projection = await service.readMemoryProjection('/srv/my.app') ?? '';
+    assert.match(projection, /^## MEMORY\.md\n\n- \[VM limits\]/);
+    assert.match(projection, /## vm-limits\.md\nBuilds run on the Mac only\./);
+    assert.doesNotMatch(projection, /outside the memory directory/);
+    // Files on disk are untouched: the projection only reads.
+    assert.equal(await readFile(path.join(memory, 'vm-limits.md'), 'utf8'), fact('vm-limits', 'project', 'Builds run on the Mac only.'));
+
+    await writeFile(path.join(memory, 'MEMORY.md'), Array.from({ length: 40 }, (_, i) => `- [Big ${i}](big-${i}.md) — large`).join('\n'));
+    for (let i = 0; i < 40; i += 1) {
+      await writeFile(path.join(memory, `big-${i}.md`), fact(`big-${i}`, 'project', 'x'.repeat(1024)));
+    }
+    const limited = await service.readMemoryProjection('/srv/my-app') ?? '';
+    assert.ok(Buffer.byteLength(limited, 'utf8') < 17 * 1024, 'cut near 16 KB');
+    assert.match(limited, /projection is size-limited/);
+  });
+});

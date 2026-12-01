@@ -92,3 +92,32 @@ for (const command of ['', '  \n\t']) {
     ]);
   });
 }
+
+test('Codex gets the Workspace run context as developer instructions, and nothing extra without one', async (t) => {
+  const seenConfigs: unknown[] = [];
+  const thread = {
+    id: 'native-thread',
+    async runStreamed() {
+      return { events: (async function* () {
+        yield { type: 'thread.started', thread_id: 'native-thread' };
+      })() };
+    },
+  } as unknown as Thread;
+  t.mock.method(Codex.prototype, 'startThread', function startThread(this: Codex) {
+    seenConfigs.push((this as unknown as { options: { config?: unknown } }).options.config);
+    return thread;
+  });
+  const context: ProviderRuntimeContext = {
+    resolveProviderSessionId: () => null,
+    resolveResumeModel: async () => 'test-model',
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'test-model' }),
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  };
+  const writer = { isWebSocketWriter: true, send: () => undefined };
+
+  await codexRuntime.run('hi', { cwd: process.cwd(), workspaceContext: '# Workspace project context: Demo' }, writer, context);
+  await codexRuntime.run('hi', { cwd: process.cwd() }, writer, context);
+
+  assert.deepEqual(seenConfigs, [{ developer_instructions: '# Workspace project context: Demo' }, undefined]);
+});

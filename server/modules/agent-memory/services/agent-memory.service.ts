@@ -24,6 +24,8 @@ const MAX_FACTS_PER_STORE = 500;
 /** How much of a session transcript is scanned for the `cwd` it ran in. */
 const CWD_SCAN_BYTES = 64 * 1024;
 const INDEX_FILE = 'MEMORY.md';
+/** A memory projection handed to another provider is cut at this size. */
+const MAX_PROJECTION_BYTES = 16 * 1024;
 /** The global instructions file is edited from the panel; anything bigger is refused. */
 const MAX_INSTRUCTIONS_BYTES = 256 * 1024;
 
@@ -285,6 +287,47 @@ export function createAgentMemoryService(claudeHome: () => string = defaultClaud
     },
 
     readInstructions,
+
+    /**
+     * Claude's own auto-memory for one directory, as read-only text for a
+     * provider that has no such memory of its own (phase 1.5b). Claude keeps
+     * writing these files itself; this only reads them: the part of
+     * MEMORY.md a Claude session loads (first INDEX_LOADED_LINES lines) and
+     * the facts it links, cut at MAX_PROJECTION_BYTES. Null when the
+     * directory has no memory.
+     */
+    async readMemoryProjection(projectPath: string): Promise<string | null> {
+      // Claude Code names the store after the directory with every
+      // non-alphanumeric character turned into '-'.
+      const memoryDir = path.join(claudeHome(), 'projects', projectPath.replace(/[^a-zA-Z0-9]/g, '-'), 'memory');
+      const indexPath = path.join(memoryDir, INDEX_FILE);
+      if (!(await isPlainFile(indexPath))) {
+        return null;
+      }
+      const indexLoaded = (await readFile(indexPath, 'utf8')).split('\n').slice(0, INDEX_LOADED_LINES).join('\n').trim();
+      if (!indexLoaded) {
+        return null;
+      }
+
+      const parts = ['## MEMORY.md', indexLoaded];
+      let size = Buffer.byteLength(indexLoaded, 'utf8');
+      for (const entry of parseIndex(indexLoaded)) {
+        const file = path.posix.normalize(entry.file).replace(/^\.\//, '');
+        // Only files inside the memory directory, never a link out of it.
+        if (file.startsWith('..') || path.isAbsolute(file) || !(await isPlainFile(path.join(memoryDir, file)))) continue;
+        const fact = await readFact(memoryDir, file).catch(() => null);
+        if (!fact?.body) continue;
+        const section = `## ${file}\n${fact.body}`;
+        const sectionSize = Buffer.byteLength(section, 'utf8');
+        if (size + sectionSize > MAX_PROJECTION_BYTES) {
+          parts.push('(Further memory files left out: the projection is size-limited.)');
+          break;
+        }
+        parts.push(section);
+        size += sectionSize;
+      }
+      return parts.join('\n\n');
+    },
 
     /**
      * Replaces the global CLAUDE.md. `baseUpdatedAt` is the version the editor
