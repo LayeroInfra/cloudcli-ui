@@ -15,6 +15,7 @@ import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.
 import { connectedClients, setConnectionUserId, WS_OPEN_STATE } from '@/modules/websocket/services/websocket-state.service.js';
 import { canViewSession } from '@/modules/workspace-access/index.js';
 import { buildProjectContextPrompt } from '@/modules/projects/index.js';
+import { agentMemoryService } from '@/modules/agent-memory/index.js';
 import { ensureSessionTranscripts } from '@/modules/workspace-vault/index.js';
 import { resolveWorkspaceIdentityEnv } from '@/modules/websocket/services/workspace-identity.service.js';
 import {
@@ -242,14 +243,39 @@ function readVerifiedAttachments(clientOptions: AnyRecord): ChatAttachmentDescri
  * `extraRuntimeOptions` is how an edited message asks the provider to resume
  * partway instead of continuing from the tip; a normal send passes nothing.
  */
-/** A run must still start when the context cannot be read; it just runs without one. */
-function readProjectContext(projectId: string | null): string | null {
+/**
+ * What Workspace hands the agent besides the prompt (phase 1.5): the
+ * project's shared context, and — for a provider other than Claude, which
+ * loads its own — Claude's native auto-memory of the project directory, read
+ * only (1.5b). A run must still start when either cannot be read; it just
+ * runs without it.
+ */
+async function readRunContext(projectId: string | null, projectPath: string | null, provider: LLMProvider): Promise<string | null> {
+  const parts: string[] = [];
   try {
-    return buildProjectContextPrompt(projectId);
+    const projectContext = buildProjectContextPrompt(projectId);
+    if (projectContext) parts.push(projectContext);
   } catch (error) {
     console.warn('[Chat] Could not read the project context:', (error as Error).message);
-    return null;
   }
+  if (provider !== 'claude' && projectPath) {
+    try {
+      const memory = await agentMemoryService.readMemoryProjection(projectPath);
+      if (memory) {
+        parts.push([
+          '# Project memory (read-only)',
+          '',
+          'What agents working in this directory have recorded before, kept by Claude Code in its own memory files.',
+          'Use it as background knowledge. Do not edit those files; Claude Code maintains them.',
+          '',
+          memory,
+        ].join('\n'));
+      }
+    } catch (error) {
+      console.warn('[Chat] Could not read the project memory:', (error as Error).message);
+    }
+  }
+  return parts.length > 0 ? parts.join('\n\n') : null;
 }
 
 async function dispatchRun(
@@ -324,7 +350,7 @@ async function dispatchRun(
     workspaceEnv: { ...resolveWorkspaceIdentityEnv(userId), WORKSPACE_SESSION_ID: sessionId },
     // The project's shared context (phase 1.5), read fresh for every run so an
     // edit applies from the next turn. Set by the server, never by the client.
-    workspaceContext: readProjectContext(session.project_id),
+    workspaceContext: await readRunContext(session.project_id, session.project_path, provider),
   };
 
   let failure: string | null = null;
