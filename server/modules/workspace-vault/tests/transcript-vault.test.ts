@@ -55,16 +55,32 @@ test('a transcript deleted from disk is put back from the database where Claude 
   });
 });
 
-test('after switching to another account the session continues in the new account home', async () => {
+test('a new account home without the provider files gets the session back from the database', async () => {
   await withWorkspace(async (root) => {
-    const oldFile = await seedSession(root);
+    await seedSession(root);
+    // Signing in elsewhere: the provider now writes under another home that
+    // has none of the old files.
     process.env.CLAUDE_CONFIG_DIR = path.join(root, 'account-b');
+    await rm(path.join(root, 'account-a'), { recursive: true, force: true });
 
     assert.equal(await ensureSessionTranscripts('native-1'), true);
     const newFile = path.join(root, 'account-b', 'projects', '-srv-app', 'native-1.jsonl');
     assert.equal(await readFile(newFile, 'utf8'), TRANSCRIPT);
     assert.equal(sessionsDb.getSessionById('native-1')?.jsonl_path, newFile);
-    assert.ok(existsSync(oldFile), 'the old account keeps its file');
+  });
+});
+
+test('a transcript that exists is used where it is, even outside the provider home', async () => {
+  await withWorkspace(async (root) => {
+    const elsewhere = path.join(root, 'elsewhere', 'native-2.jsonl');
+    await mkdir(path.dirname(elsewhere), { recursive: true });
+    await writeFile(elsewhere, TRANSCRIPT);
+    sessionsDb.createSession('native-2', 'claude', PROJECT, 'Chat', undefined, undefined, elsewhere);
+    await sweepTranscripts();
+
+    assert.equal(await ensureSessionTranscripts('native-2'), false);
+    assert.equal(sessionsDb.getSessionById('native-2')?.jsonl_path, elsewhere);
+    assert.ok(!existsSync(path.join(root, 'account-a', 'projects')), 'nothing written into the provider home');
   });
 });
 

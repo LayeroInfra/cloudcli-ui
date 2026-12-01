@@ -130,20 +130,16 @@ export function sweepTranscripts(): Promise<{ captured: number }> {
   return sweepInFlight;
 }
 
-function isInside(filePath: string, directory: string): boolean {
-  const relative = path.relative(directory, filePath);
-  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
-
 /**
  * Puts one transcript where the provider looks for it now, when it is not
- * there. Returns where it is, or null when neither the file nor a copy exists.
+ * on disk. Returns where it is, or null when neither the file nor a copy
+ * exists.
  *
- * A file that exists under the current provider home is always used as it
- * is: it is the live transcript, newer than any copy, and nothing is written
- * over or beside it. A file under another home (another account's folder) is
- * brought into the current one. Only a missing file is restored from the
- * vault.
+ * A file that exists is always used where it is: it is the live transcript,
+ * newer than any copy, and nothing is written over or beside it. Only a
+ * missing file is restored from the vault — to the current provider home and
+ * the project's current path, which is where a new account's home or a new
+ * server has its provider look.
  */
 async function restore(
   sessionId: string,
@@ -152,25 +148,18 @@ async function restore(
   projectPath: string | null,
   knownPath: string | null,
 ): Promise<{ path: string; restored: boolean } | null> {
-  const home = providerHome(provider);
-  const liveFile = knownPath && existsSync(knownPath) ? knownPath : null;
-  if (liveFile && isInside(liveFile, home)) {
-    return { path: liveFile, restored: false };
+  if (knownPath && existsSync(knownPath)) {
+    return { path: knownPath, restored: false };
   }
-
-  const record = liveFile ? null : providerTranscriptsDb.get(provider, providerSessionId);
-  if (!liveFile && !record) {
+  const record = providerTranscriptsDb.get(provider, providerSessionId);
+  if (!record) {
     return null;
   }
-  const relativePath = record?.relative_path
-    ?? relativeToHome(provider, providerSessionId, projectPath, liveFile as string);
-  const target = expectedPath(provider, providerSessionId, projectPath, relativePath);
-
+  const target = expectedPath(provider, providerSessionId, projectPath, record.relative_path);
   if (!existsSync(target)) {
     await mkdir(path.dirname(target), { recursive: true });
-    const content = liveFile ? await readFile(liveFile) : await gunzipAsync((record as { content: Buffer }).content);
     const temporary = `${target}.${process.pid}.${Date.now()}.restore`;
-    await writeFile(temporary, content, { mode: 0o600 });
+    await writeFile(temporary, await gunzipAsync(record.content), { mode: 0o600 });
     await rename(temporary, target);
   }
   if (knownPath !== target) {
