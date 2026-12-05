@@ -2,11 +2,12 @@
 # Run `make <target>` of a Layero repo on WORKSPACE_OWNER's Mac through Woodpecker.
 # The VM is too small for Layero's gates and corpora, so make never runs here.
 #
-#   workspace-trigger-make <core|cli> <target> [NAME=value ...] [--ref <branch>] [--title "…"]
+#   workspace-trigger-make <core|cli|frontend> <target> [NAME=value ...] [--ref <branch>] [--title "…"]
 #   workspace-trigger-make core check
 #   workspace-trigger-make core ship DRY=1
 #   workspace-trigger-make core check --ref fix/T-123   # a branch, e.g. of a worktree
 #   workspace-trigger-make core check --wait            # wait and print the result
+#   workspace-trigger-make frontend check --ref feat/x  # panel: tsc, eslint, vitest, landing
 #
 # The Mac takes the current commit of /srv/Layero/<repo> straight from this VM
 # (companion SSH key), so it needs no push first; uncommitted edits stay here.
@@ -16,7 +17,7 @@ set -euo pipefail
 REPO="${1:-}"
 TARGET="${2:-}"
 if [ -z "$REPO" ] || [ -z "$TARGET" ]; then
-  echo "usage: workspace-trigger-make <core|cli> <target> [NAME=value ...] [--ref <branch>] [--title \"…\"]" >&2
+  echo "usage: workspace-trigger-make <core|cli|frontend> <target> [NAME=value ...] [--ref <branch>] [--title \"…\"]" >&2
   exit 2
 fi
 shift 2
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
 done
 
 CHECKOUT="/srv/Layero/$REPO"
-case "$REPO" in core|cli) ;; *) echo "repo must be core or cli" >&2; exit 2 ;; esac
+case "$REPO" in core|cli|frontend) ;; *) echo "repo must be core, cli or frontend" >&2; exit 2 ;; esac
 [ -d "$CHECKOUT/.git" ] || { echo "no checkout $CHECKOUT" >&2; exit 1; }
 if [ -n "$REF" ]; then
   # Worktrees share the repo's branches, so a worktree branch is named here.
