@@ -1,9 +1,9 @@
 #!/bin/bash
 # Runs on this Mac inside a Woodpecker local step: `make <target>` of a Layero
-# repo (core, cli) on a commit taken from the workspace VM checkout.
+# repo (core, cli, frontend) on a commit taken from the workspace VM checkout.
 #
 # Set by workspace-trigger-make on the VM:
-#   WORKSPACE_MAKE_REPO    core | cli
+#   WORKSPACE_MAKE_REPO    core | cli | frontend
 #   WORKSPACE_MAKE_TARGET  one of ALLOWED_TARGETS
 #   WORKSPACE_MAKE_VARS    space-separated NAME=value, NAME from ALLOWED_VARS
 #   WORKSPACE_MAKE_REF     branch of /srv/Layero/<repo> on the VM
@@ -20,8 +20,8 @@ JOB_LIB="$(cd "$(dirname "$0")" && pwd)/lib/workspace-job-env.sh"
 # shellcheck source=lib/workspace-job-env.sh
 source "$JOB_LIB"
 
-ALLOWED_REPOS=(core cli)
-ALLOWED_TARGETS=(check lint test doctor ship ship-api e2e-builder e2e-runtime image gate-report check-texts data-check gen-check)
+ALLOWED_REPOS=(core cli frontend)
+ALLOWED_TARGETS=(check lint test doctor ship ship-api e2e-builder e2e-runtime image gate-report check-texts data-check gen-check typecheck)
 ALLOWED_VARS=(DRY FIX FORCE LOCAL_CORPUS C TAG)
 
 REPO="${WORKSPACE_MAKE_REPO:-}"
@@ -82,6 +82,19 @@ cd "$DIR"
 echo "workspace-run-make owner=$JOB_OWNER repo=$REPO ref=$REF commit=$(git rev-parse --short HEAD) target=$TARGET ${VARS[*]+${VARS[*]}}"
 echo "$(git log -1 --format='%h %s')"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+# The panel (frontend) checks need control-plane/node_modules. `git clean`
+# keeps ignored files, so it survives between runs; reinstall (`make setup`,
+# i.e. npm ci) only when it is missing or package-lock.json changed.
+if [ "$REPO" = frontend ]; then
+  LOCKFILE="control-plane/package-lock.json"
+  STAMP="$ROOT/.frontend-deps.sha"
+  want="$(shasum -a 256 "$LOCKFILE" | cut -d' ' -f1)"
+  if [ ! -d control-plane/node_modules ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$want" ]; then
+    echo "frontend: installing control-plane dependencies (npm ci)"
+    make setup
+    echo "$want" > "$STAMP"
+  fi
+fi
 status=0
 make "$TARGET" ${VARS[@]+"${VARS[@]}"} || status=$?
 

@@ -245,6 +245,7 @@ OS-пользователь `layerodev`, общие проекты, сессии
 WORKSPACE_OWNER=<owner> workspace-trigger-make core check
 WORKSPACE_OWNER=<owner> workspace-trigger-make core ship DRY=1
 WORKSPACE_OWNER=<owner> workspace-trigger-make core image C=builder TAG=v123
+WORKSPACE_OWNER=<owner> workspace-trigger-make frontend check --ref feat/x
 ```
 
 - Запуск берёт текущий коммит и ветку `/srv/Layero/<repo>` на VM (`--ref <ветка>` — другую ветку, например worktree);
@@ -255,7 +256,7 @@ WORKSPACE_OWNER=<owner> workspace-trigger-make core image C=builder TAG=v123
   разработчика не трогается. Соседи (`../cli`, `../frontend`) — на
   `origin/main`. Один прогон на репозиторий за раз.
 - Разрешённые цели и переменные — списки в начале `workspace-run-make`
-  (`check`, `ship`, `doctor`, `e2e-builder`, `image`…; `DRY`, `FIX`, `FORCE`,
+  (`check`, `typecheck`, `ship`, `doctor`, `e2e-builder`, `image`…; `DRY`, `FIX`, `FORCE`,
   `LOCAL_CORPUS`, `C`, `TAG`).
 - `make ship` пушит в GitHub доступом владельца Mac. После него rebase
   делается в клоне на Mac — чекаут на VM подтяни: `git pull --rebase`.
@@ -312,8 +313,10 @@ WORKSPACE_OWNER=<owner> workspace-trigger-make core image C=builder TAG=v123
   `app.layero.ru`, а вход через Яндекс с localhost запрещён. Поэтому на стенде —
   **демо-режим**: `http://localhost:5174/?demo=1` (`?demo=0` — выключить,
   `?slow=800` — задержка для скелетонов). Флаг запоминается в хранилище превью.
-- **Проверки:** `make check` (tsc, eslint, vitest и проверки лендинга) тяжёлый
-  для VM рядом со стендом; Woodpecker для frontend пока нет.
+- **Проверки:** `make check` (tsc, eslint, vitest и проверки лендинга) на VM не
+  запускать — только на Mac: `WORKSPACE_OWNER=<owner> workspace-trigger-make
+  frontend check --ref <ветка>` (или `typecheck`, `test`). Зависимости
+  (`npm ci`) Mac ставит сам, когда меняется `package-lock.json`.
 - **Выкатка:** push в `main` с изменениями в `control-plane/**` запускает
   деплой панели в GitHub Actions — пушь только по просьбе человека.
 
