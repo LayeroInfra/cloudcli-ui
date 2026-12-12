@@ -21,7 +21,7 @@ JOB_LIB="$(cd "$(dirname "$0")" && pwd)/lib/workspace-job-env.sh"
 source "$JOB_LIB"
 
 ALLOWED_REPOS=(core cli frontend)
-ALLOWED_TARGETS=(check lint test doctor ship ship-api e2e-builder e2e-runtime image gate-report check-texts data-check gen-check typecheck)
+ALLOWED_TARGETS=(check lint test doctor ship ship-api e2e-builder e2e-runtime image gate-report check-texts data-check gen-check typecheck test-s3gw go-build playwright)
 ALLOWED_VARS=(DRY FIX FORCE LOCAL_CORPUS C TAG)
 
 REPO="${WORKSPACE_MAKE_REPO:-}"
@@ -95,6 +95,60 @@ if [ "$REPO" = frontend ]; then
     echo "$want" > "$STAMP"
   fi
 fi
+case "$TARGET" in
+  test-s3gw|go-build)
+    [ "$REPO" = core ] || exit 2
+    go version
+    if [ "$TARGET" = go-build ]; then
+      cd storage-gateway
+      mkdir -p "$ROOT/go/$SHA"
+      GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o "$ROOT/go/$SHA/layero-s3gw" ./cmd/layero-s3gw
+      file "$ROOT/go/$SHA/layero-s3gw"
+      exit 0
+    fi
+    make test-s3gw
+    exit 0
+    ;;
+  playwright)
+    [ "$REPO" = frontend ] || exit 2
+    cd control-plane
+    ./node_modules/.bin/playwright install chromium
+    out="$ROOT/playwright/$SHA"
+    mkdir -p "$out"
+    if [ -f playwright.workspace.config.ts ]; then
+      ./node_modules/.bin/playwright test --config playwright.workspace.config.ts --workers=1
+    fi
+    node - "$out" <<'JS'
+const { chromium } = require('@playwright/test');
+const { createServer } = require('vite');
+const path = require('node:path');
+async function smoke() {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0, strictPort: false, open: false } });
+  let browser;
+  try {
+    await server.listen();
+    const url = server.resolvedUrls.local[0] + '?demo=1';
+    browser = await chromium.launch();
+    console.log(process.platform, browser.version(), url);
+    const page = await browser.newPage();
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#root')?.innerText.trim().length > 50);
+    await page.screenshot({path: path.join(process.argv[2], 'panel.png')});
+    console.log('Panel rendered', await page.title());
+  } finally {
+    if (browser) await browser.close();
+    await server.close();
+  }
+}
+smoke().catch(error => { console.error(error); process.exitCode = 1; });
+JS
+    remote=".local/state/workspace-stage/shots/frontend-$SHA"
+    ssh -F "$SSH_CONFIG" -o BatchMode=yes "$SSH_HOST" "mkdir -p $remote"
+    scp -q -F "$SSH_CONFIG" -o BatchMode=yes "$out/panel.png" "$SSH_HOST:$remote/panel.png"
+    echo "VM: ~/$remote/panel.png"
+    exit 0
+    ;;
+esac
 status=0
 make "$TARGET" ${VARS[@]+"${VARS[@]}"} || status=$?
 

@@ -62,3 +62,15 @@
 `workspace-github gh pr ...`. Последняя команда получает короткоживущий
 токен установки GitHub App. Полный прогон сам публикует `workspace/checks`
 с VM. Частичный прогон не выставляет статус допуска к слиянию.
+
+## Go и Playwright на Mac через Woodpecker
+
+В сессии Workspace используй её WORKSPACE_OWNER. Работай с коммитом своей ветки,
+укажи её вместо BRANCH. Сборку и тесты Go, скачивание Chromium и проверки
+Playwright выполняй на Mac. Не запускай их напрямую на VM.
+
+- Тесты и vet S3-шлюза — `workspace-trigger-make core test-s3gw --ref BRANCH --wait`.
+- Сборка S3-шлюза под Linux amd64 — `workspace-trigger-make core go-build --ref BRANCH --wait`.
+- Проверка загрузки демопанели в Chromium — `workspace-trigger-make frontend playwright --ref BRANCH --wait`. Путь к снимку на VM напечатан в логе.
+- Для интерфейса Workspace — `workspace-trigger-build --ref BRANCH --then-stage --wait` (WebKit).
+- Если Mac выключен, сообщи об ожидании. Для новых сценариев добавляй проверки в репозиторий и запускай их через Woodpecker.
