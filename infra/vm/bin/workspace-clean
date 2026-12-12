@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Reclaim completed checkouts and stale Claude build artifacts. Dry run by default."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import time
+from urllib.request import urlopen
+
+HOME = Path.home()
+ROOT = Path("/srv/Layero")
+TEMP = HOME / ".local/state/dev-tmp" / f"claude-{os.getuid()}"
+CUTOFF = time.time() - 72 * 3600
+
+
+def git(path, *args):
+    return subprocess.check_output(["git", "-C", path, *args], text=True,
+                                   env=dict(os.environ, GIT_OPTIONAL_LOCKS="0")).strip()
+
+
+def quiet():
+    with urlopen("http://127.0.0.1:3002/internal/workspace/activity", timeout=4) as response:
+        state = json.load(response)
+    return state.get("quiet") is True and state["activeRuns"] == [] and state["openTerminals"] == 0
+
+
+def in_use(path):
+    prefix = str(path) + "/"
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            if str(path).encode() in (proc / "cmdline").read_bytes():
+                return True
+            for link in (proc / "cwd", proc / "exe", *(proc / "fd").glob("*")):
+                try:
+                    target = os.readlink(link)
+                except FileNotFoundError:
+                    continue
+                if target == str(path) or target.startswith(prefix):
+                    return True
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except PermissionError:
+            # PAM, systemd and the SSH broker are non-dumpable. Their user
+            # shells and children are checked independently.
+            if (proc / "comm").read_text().strip() not in {"sshd-session", "systemd", "(sd-pam)", "ssh-agent"}:
+                return True
+    return False
+
+
+def old_tree(path):
+    for folder, dirs, files in os.walk(path, onerror=raise_error):
+        for name in dirs + files:
+            item = Path(folder) / name
+            if item.lstat().st_mtime >= CUTOFF:
+                return False
+    return path.stat().st_mtime < CUTOFF
+
+
+def raise_error(error):
+    raise error
+
+
+def only_generated_files(path):
+    status = git(path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=all")
+    for entry in status.split("\0"):
+        if not entry:
+            continue
+        if not entry.startswith("!! "):
+            return False
+        file = Path(entry[3:])
+        if ".ruff_cache" in file.parts or ".pytest_cache" in file.parts:
+            continue
+        if file.suffix in (".pyc", ".tsbuildinfo"):
+            continue
+        return False
+    return True
+
+
+def clean_worktrees(apply, protected):
+    for repo in ROOT.iterdir():
+        if repo.is_symlink() or not (repo / ".git").is_dir():
+            continue
+        records = git(repo, "worktree", "list", "--porcelain").split("\n\n")
+        for record in records[1:]:
+            path = Path(record.splitlines()[0].removeprefix("worktree "))
+            if path.parent != ROOT or path.is_symlink() or not path.is_dir():
+                continue
+            prefixes = (repo.name + "-wt-",)
+            if repo.name == "layero-docs":
+                prefixes += ("docs-wt-",)
+            if repo.name == "cloud-cli":
+                prefixes += ("cloud-cli-",)
+            if not path.name.startswith(prefixes) or "\nlocked" in record or "\nprunable" in record:
+                continue
+            if any(path == p or path in p.parents for p in protected):
+                continue
+            try:
+                if not old_tree(path) or in_use(path):
+                    continue
+                if not only_generated_files(path):
+                    continue
+                if any(
+                        line[0].islower() or line.startswith("S ") for line in git(path, "ls-files", "-v").splitlines()):
+                    continue
+                git_dir = Path(git(path, "rev-parse", "--absolute-git-dir"))
+                if any((git_dir / marker).exists()
+                       for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply", "index.lock")):
+                    continue
+                head = git(path, "rev-parse", "HEAD")
+                if subprocess.run(["git", "-C", path, "merge-base", "--is-ancestor", head, "origin/main"]).returncode:
+                    continue
+                print("worktree", path, flush=True)
+                if apply and quiet() and not in_use(path) and only_generated_files(path):
+                    if git(path, "rev-parse", "HEAD") == head:
+                        git(repo, "worktree", "remove", str(path))
+            except (OSError, subprocess.CalledProcessError) as error:
+                print("skipped", path, error)
+
+
+def clean_temp(apply, recent):
+    for scratch in TEMP.glob("*/*/scratchpad"):
+        session = scratch.parent.name
+        if not re.fullmatch(r"[a-f0-9-]{36}", session) or session in recent:
+            continue
+        if scratch.resolve() != scratch or scratch.stat().st_mtime >= CUTOFF:
+            continue
+        if not old_tree(scratch) or any(scratch.rglob(".git")) or any(scratch.rglob("HEAD")):
+            continue
+        # Preserve source files, notes, session logs and user-created deliverables.
+        candidates = []
+        for file in scratch.rglob("*"):
+            if file.is_symlink() or not file.is_file() or file.stat().st_nlink != 1:
+                continue
+            if file.suffix in (".pyc", ".tsbuildinfo"):
+                candidates.append(file)
+            elif file.stat().st_mode & 0o111:
+                with file.open("rb") as stream:
+                    if stream.read(4) == b"\x7fELF":
+                        candidates.append(file)
+        if candidates and not in_use(scratch):
+            print("temp", session, len(candidates), sum(p.stat().st_size for p in candidates), flush=True)
+            if apply and quiet() and not in_use(scratch):
+                for file in candidates:
+                    if file.lstat().st_mtime < CUTOFF:
+                        file.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    with (HOME / ".local/state/workspace-clean.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not quiet():
+            print("Workspace busy, deferring cleanup")
+            return
+        with sqlite3.connect(f"file:{HOME}/.cloudcli/auth.db?mode=ro", uri=True) as db:
+            protected = {Path(r[0]).resolve() for r in db.execute("SELECT project_path FROM projects")}
+            recent = {value for row in db.execute(
+                "SELECT session_id, provider_session_id FROM sessions WHERE julianday(updated_at) >= julianday('now','-3 days')"
+            ) for value in row}
+        clean_worktrees(args.apply, protected)
+        clean_temp(args.apply, recent)
+
+
+if __name__ == "__main__":
+    main()

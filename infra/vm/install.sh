@@ -261,7 +261,7 @@ for live in "$HOME/.config/systemd/user.control/frontend-cloudcli.service.d/"50-
   else drift "$live (replaced by infra/vm/systemd/frontend-cloudcli.service.d/memory.conf)"; fi
 done
 
-SERVICES=(forgejo.service woodpecker-server.service frontend-cloudcli.service workspace-gateway.service cloudui-live.service workspace-built-preview.service workspace-built-preview-refresh.timer)
+SERVICES=(forgejo.service woodpecker-server.service frontend-cloudcli.service workspace-gateway.service cloudui-live.service workspace-built-preview.service workspace-built-preview-refresh.timer workspace-clean.timer)
 # What a restart would actually change: the unit's effective settings, not its file text.
 EFFECTIVE=ExecStart,Environment,EnvironmentFiles,WorkingDirectory,BindPaths,MemoryMax,MemoryHigh,UMask,OOMScoreAdjust,Restart,Slice
 effective() { systemctl --user show "$1" -p "$EFFECTIVE" 2>/dev/null | sed -E 's/ ; (start_time|stop_time|pid|code|status)=[^;}]*//g'; }
@@ -421,6 +421,7 @@ fi
 # ---------------------------------------------------------------- the rest of the services
 
 say "services"
+start_or_restart workspace-clean.timer "$(changed_flag workspace-clean.timer)"
 start_or_restart workspace-gateway.service "$(changed_flag workspace-gateway.service "$GATEWAY_CHANGED")"
 if [ -f "$HOME/.local/share/cloudcli-releases/workspace-ui/SHIPPED_FROM" ]; then
   # Restarting it drops every chat session and terminal: only on request.

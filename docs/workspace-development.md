@@ -365,3 +365,32 @@ Worktree используют общую конфигурацию этой ра�
 на один репозиторий и публикует статус. Ошибка публикации для коммита на
 GitHub завершает прогон ошибкой. Приёмка — статусы pending и success одного
 SHA от приложения в API GitHub и зелёный полный прогон этого SHA.
+
+## Go и Playwright на Mac через Woodpecker
+
+В сессии Workspace используй её WORKSPACE_OWNER. Работай с коммитом своей ветки,
+укажи её вместо BRANCH. Сборку и тесты Go, скачивание Chromium и проверки
+Playwright выполняй на Mac. Не запускай их напрямую на VM.
+
+- Тесты и vet S3-шлюза — `workspace-trigger-make core test-s3gw --ref BRANCH --wait`.
+- Сборка S3-шлюза под Linux amd64 — `workspace-trigger-make core go-build --ref BRANCH --wait`.
+- Проверка загрузки демопанели в Chromium — `workspace-trigger-make frontend playwright --ref BRANCH --wait`. Путь к снимку на VM напечатан в логе.
+- Для интерфейса Workspace — `workspace-trigger-build --ref BRANCH --then-stage --wait` (WebKit).
+- Если Mac выключен, сообщи об ожидании. Для новых сценариев добавляй проверки в репозиторий и запускай их через Woodpecker.
+
+Дополнительные браузерные сценарии панели подключаются через
+`control-plane/playwright.workspace.config.ts` в проверяемой ветке. Если файл
+есть, Mac запускает этот набор в один поток перед проверкой демопанели.
+Бинарник Go сохраняется на Mac в `~/.cache/layero-workspace/make/go/<sha>/layero-s3gw`.
+
+## Очистка VM
+
+Таймер `workspace-clean.timer` срабатывает каждые четыре часа. При активном ходе
+или открытом терминале Workspace проход откладывается. `workspace-clean` показывает
+кандидатов, `workspace-clean --apply` удаляет их. Проверить результат можно через
+`journalctl --user -u workspace-clean.service`.
+
+Через 72 часа простоя допускаются слитые в origin/main рабочие копии стандартных
+имён рядом с репозиторием. Проекты Workspace, занятые каталоги, незаконченные
+операции Git, локальные изменения и файлы вне списка кэшей защищены.
+В старых scratchpad Claude очистка касается бинарников ELF и кэшей Python и TypeScript.
