@@ -236,7 +236,7 @@ OS-пользователь `layerodev`, общие проекты, сессии
   Playwright не попадает). Готовность фазы — её тесты в проверках и её
   сценарий в e2e на стенде.
 
-### `make` в core и cli — тоже только через Woodpecker
+### `make` в core, cli, frontend и layero-docs — тоже только через Woodpecker
 
 Гейты и корпуса Layero (`make check`, `make ship`, `make e2e-*`) на VM не
 запускаются: она для них мала. Их выполняет Mac владельца:
@@ -246,18 +246,25 @@ WORKSPACE_OWNER=<owner> workspace-trigger-make core check
 WORKSPACE_OWNER=<owner> workspace-trigger-make core ship DRY=1
 WORKSPACE_OWNER=<owner> workspace-trigger-make core image C=builder TAG=v123
 WORKSPACE_OWNER=<owner> workspace-trigger-make frontend check --ref feat/x
+WORKSPACE_OWNER=<owner> workspace-trigger-make layero-docs check --ref docs/x
 ```
 
 - Запуск берёт текущий коммит и ветку `/srv/Layero/<repo>` на VM (`--ref <ветка>` — другую ветку, например worktree);
   незакоммиченное не уезжает (скрипт предупредит). Пушить заранее не нужно:
   Mac забирает коммит с VM по ключу companion.
 - На Mac (`companion/bin/workspace-run-make`) — свои клоны в
-  `~/.cache/layero-workspace/make/{core,cli,frontend}`, рабочий чекаут
+  `~/.cache/layero-workspace/make/{core,cli,frontend,layero-docs}`, рабочий чекаут
   разработчика не трогается. Соседи (`../cli`, `../frontend`) — на
   `origin/main`. Один прогон на репозиторий за раз.
 - Разрешённые цели и переменные — списки в начале `workspace-run-make`
   (`check`, `typecheck`, `ship`, `doctor`, `e2e-builder`, `image`…; `DRY`, `FIX`, `FORCE`,
   `LOCAL_CORPUS`, `C`, `TAG`).
+- **layero-docs:** `check` — tsc, сверка команд установки и сборка Docusaurus
+  обеих локалей; `node_modules` ставится `npm ci` при смене `package-lock.json`.
+  Зелёная сборка уезжает обратно на VM в
+  `~/.cache/workspace-make/layero-docs/<коммит>` — её можно показать на
+  `localhost:8080` (`python3 -m http.server 8080 -d <папка>`) до публикации.
+  Push в `main` docs выкатывает сайт сразу.
 - `make ship` пушит в GitHub доступом владельца Mac. После него rebase
   делается в клоне на Mac — чекаут на VM подтяни: `git pull --rebase`.
 - В панели Builds такой прогон пока показан как «checks»: сервер знает только
