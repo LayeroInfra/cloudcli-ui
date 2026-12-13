@@ -112,7 +112,8 @@ make "$TARGET" ${VARS[@]+"${VARS[@]}"} || status=$?
 # it is published: ~/.cache/workspace-make/layero-docs/<commit> on the VM.
 if [ "$status" -eq 0 ] && [ "$REPO" = layero-docs ] && [ -d build ]; then
   dest=".cache/workspace-make/layero-docs/$(git rev-parse HEAD)"
-  if tar -C build -czf - . | ssh -F "$SSH_CONFIG" -o BatchMode=yes "$SSH_HOST" \
+  # COPYFILE_DISABLE/--no-xattrs: no macOS metadata, which GNU tar on the VM warns about.
+  if COPYFILE_DISABLE=1 tar --no-xattrs -C build -czf - . | ssh -F "$SSH_CONFIG" -o BatchMode=yes "$SSH_HOST" \
       "rm -rf '$dest' && mkdir -p '$dest' && tar -xzf - -C '$dest'"; then
     echo "layero-docs: build copied to the VM: ~/$dest"
   else
