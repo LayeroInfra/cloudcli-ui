@@ -1,9 +1,9 @@
 #!/bin/bash
 # Runs on this Mac inside a Woodpecker local step: `make <target>` of a Layero
-# repo (core, cli, frontend) on a commit taken from the workspace VM checkout.
+# repo (core, cli, frontend, layero-docs) on a commit taken from the workspace VM checkout.
 #
 # Set by workspace-trigger-make on the VM:
-#   WORKSPACE_MAKE_REPO    core | cli | frontend
+#   WORKSPACE_MAKE_REPO    core | cli | frontend | layero-docs
 #   WORKSPACE_MAKE_TARGET  one of ALLOWED_TARGETS
 #   WORKSPACE_MAKE_VARS    space-separated NAME=value, NAME from ALLOWED_VARS
 #   WORKSPACE_MAKE_REF     branch of /srv/Layero/<repo> on the VM
@@ -20,8 +20,8 @@ JOB_LIB="$(cd "$(dirname "$0")" && pwd)/lib/workspace-job-env.sh"
 # shellcheck source=lib/workspace-job-env.sh
 source "$JOB_LIB"
 
-ALLOWED_REPOS=(core cli frontend)
-ALLOWED_TARGETS=(check lint test doctor ship ship-api e2e-builder e2e-runtime image gate-report check-texts data-check gen-check typecheck)
+ALLOWED_REPOS=(core cli frontend layero-docs)
+ALLOWED_TARGETS=(check lint test doctor ship ship-api e2e-builder e2e-runtime image gate-report check-texts data-check gen-check typecheck build)
 ALLOWED_VARS=(DRY FIX FORCE LOCAL_CORPUS C TAG)
 
 REPO="${WORKSPACE_MAKE_REPO:-}"
@@ -95,8 +95,31 @@ if [ "$REPO" = frontend ]; then
     echo "$want" > "$STAMP"
   fi
 fi
+# The docs (Docusaurus) need node_modules at the repo root: same rule as the panel.
+if [ "$REPO" = layero-docs ]; then
+  STAMP="$ROOT/.layero-docs-deps.sha"
+  want="$(shasum -a 256 package-lock.json | cut -d' ' -f1)"
+  if [ ! -d node_modules ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$want" ]; then
+    echo "layero-docs: installing dependencies (npm ci)"
+    make setup
+    echo "$want" > "$STAMP"
+  fi
+fi
 status=0
 make "$TARGET" ${VARS[@]+"${VARS[@]}"} || status=$?
+
+# A green docs build goes back to the VM, so the page can be shown there before
+# it is published: ~/.cache/workspace-make/layero-docs/<commit> on the VM.
+if [ "$status" -eq 0 ] && [ "$REPO" = layero-docs ] && [ -d build ]; then
+  dest=".cache/workspace-make/layero-docs/$(git rev-parse HEAD)"
+  # COPYFILE_DISABLE/--no-xattrs: no macOS metadata, which GNU tar on the VM warns about.
+  if COPYFILE_DISABLE=1 tar --no-xattrs -C build -czf - . | ssh -F "$SSH_CONFIG" -o BatchMode=yes "$SSH_HOST" \
+      "rm -rf '$dest' && mkdir -p '$dest' && tar -xzf - -C '$dest'"; then
+    echo "layero-docs: build copied to the VM: ~/$dest"
+  else
+    echo "layero-docs: could not copy the build to the VM (the check itself passed)" >&2
+  fi
+fi
 
 if [ "$status" -eq 0 ] && [[ "$TARGET" == ship* ]] && ! in_list DRY=1 ${VARS[@]+"${VARS[@]}"}; then
   git fetch -q origin
