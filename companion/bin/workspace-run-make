@@ -108,8 +108,27 @@ if [ "$REPO" = layero-docs ]; then
     echo "$want" > "$STAMP"
   fi
 fi
+# `make image` (core) pushes to cr.layero.ru with the key from Lockbox
+# `layero-registry-publisher`. `yc` on this Mac can't read Lockbox; the VM can.
+# Fetch the key over the companion SSH into a 0600 temp file, hand its path to
+# deploy/build_image.py (LAYERO_REGISTRY_AUTH_FILE) and remove it afterwards.
+# Owner 17.12: images are built here, never by build-images.yml on tw-builder.
+REG_AUTH=""
+if [ "$REPO" = core ] && [ "$TARGET" = image ]; then
+  REG_AUTH="$(mktemp)"; chmod 600 "$REG_AUTH"
+  trap 'rm -f "$REG_AUTH"; rmdir "$LOCK" 2>/dev/null || true' EXIT
+  if ssh -F "$SSH_CONFIG" -o BatchMode=yes "$SSH_HOST" \
+      'YC=$(command -v yc || echo "$HOME/.local/bin/yc"); "$YC" lockbox payload get --name layero-registry-publisher --key DOCKER_CONFIG_JSON' \
+      > "$REG_AUTH" 2>/dev/null && [ -s "$REG_AUTH" ]; then
+    export LAYERO_REGISTRY_AUTH_FILE="$REG_AUTH"
+    echo "registry key: fetched from the VM (Lockbox layero-registry-publisher)"
+  else
+    echo "registry key: the VM could not read Lockbox — falling back to local yc" >&2
+  fi
+fi
 status=0
 make "$TARGET" ${VARS[@]+"${VARS[@]}"} || status=$?
+[ -n "$REG_AUTH" ] && rm -f "$REG_AUTH"
 
 # A green docs build goes back to the VM, so the page can be shown there before
 # it is published: ~/.cache/workspace-make/layero-docs/<commit> on the VM.
