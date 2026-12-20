@@ -18,8 +18,13 @@
 		Referrer-Policy "no-referrer"
 		-Server
 	}
+	# The app enforces its own per-route limits and answers with a readable
+	# error; the gateway only caps what no route accepts. The largest request
+	# is a file-tree upload: 20 files of up to 200 MB in one multipart body
+	# (server/modules/file-tree/file-tree.module.ts), 4000 MiB plus overhead.
+	# Caddy streams the body, so a high cap costs no memory.
 	request_body {
-		max_size 2MB
+		max_size 4GiB
 	}
 
 	# The stage (infra/vm/bin/workspace-stage) shares this address: a cookie
