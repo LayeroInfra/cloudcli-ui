@@ -35,7 +35,9 @@ step_swift() (
   tmp="$(mktemp -d)" || return 1
   trap 'rm -rf "$tmp"' EXIT
   swiftc companion/app/CompanionApp/CompanionUpdates.swift companion/tests/updates/main.swift -o "$tmp/update-test" &&
-    "$tmp/update-test"
+    "$tmp/update-test" || return 1
+  swiftc companion/app/CompanionApp/{SessionCache,WorkspaceModes}.swift companion/tests/modes/main.swift -o "$tmp/modes-test" &&
+    "$tmp/modes-test"
 )
 
 step_shell() {
@@ -44,6 +46,7 @@ step_shell() {
     head -n1 "$f" | grep -qE '^#!.*(bash|sh)' || continue
     bash -n "$f" || { echo "syntax error: $f"; bad=1; }
   done < <(git ls-files companion/bin infra ci)
+  bash companion/tests/tunnels.sh || return 1
   return "$bad"
 }
 

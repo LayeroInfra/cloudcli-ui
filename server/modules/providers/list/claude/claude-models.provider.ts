@@ -1,5 +1,8 @@
 import { readFile } from 'node:fs/promises';
 
+import { query, type ModelInfo } from '@anthropic-ai/claude-agent-sdk';
+
+import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
@@ -400,20 +403,85 @@ const readClaudeSessionModelFromJsonl = async (
   return null;
 };
 
+// Keep stdin open through initialization without submitting a turn or persisting a chat.
+async function discoverModels(): Promise<ModelInfo[]> {
+  let finish!: () => void;
+  const closed = new Promise<void>((resolve) => { finish = resolve; });
+  const session = query({
+    prompt: {
+      [Symbol.asyncIterator]: () => ({
+        next: async () => {
+          await closed;
+          return { done: true as const, value: undefined };
+        },
+      }),
+    },
+    options: {
+      pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH),
+      persistSession: false,
+      settingSources: ['user'],
+      strictMcpConfig: true,
+      tools: [],
+    },
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      session.supportedModels(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Claude model discovery timed out')), 8000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    finish();
+    session.close();
+  }
+}
+
+function menuOption(model: ModelInfo): ProviderModelOption {
+  const known = findClaudeModelOption(model.resolvedModel) ?? findClaudeModelOption(model.value);
+  const levels = model.supportedEffortLevels;
+  const effort = model.supportsEffort === false ? undefined : levels?.length ? {
+    default: levels.find((level) => level === known?.effort?.default) ?? levels[0],
+    values: [
+      ...levels.map((value) => ({ value })),
+      ...(levels.includes('xhigh') && known?.effort?.values.some(({ value }) => value === 'ultracode')
+        ? [ULTRACODE_EFFORT_OPTION] : []),
+    ],
+  } : known?.effort;
+  return { value: model.value, label: model.displayName, description: model.description, effort };
+}
+
+/** The provider registry shares one catalog for the Workspace Claude login. */
 export class ClaudeProviderModels implements IProviderModels {
+  private cached?: ProviderModelsDefinition;
+  private refreshAt = 0;
+  private pending?: Promise<ProviderModelsDefinition>;
+
+  constructor(private readonly discover = discoverModels) {}
+
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    // claude creates a new jsonl file as a separate session for this request.
-    // As a result, it lists the workspace where this is invoked when it shouldn't.
-    //
-    // Disabled for now:
-    // const queryInstance = query({
-    //   prompt: 'Get supported models',
-    //   options: buildClaudeQueryOptions(),
-    // });
-    // const supportedModels = await queryInstance.supportedModels();
-    // queryInstance.close();
-    // return buildClaudeModelsDefinition(supportedModels);
-    return CLAUDE_PREDEFINED_MODELS;
+    if (this.cached && Date.now() < this.refreshAt) return this.cached;
+    this.pending ??= this.refresh().finally(() => { this.pending = undefined; });
+    return this.pending;
+  }
+
+  private async refresh(): Promise<ProviderModelsDefinition> {
+    try {
+      const options = (await this.discover()).map(menuOption);
+      if (!options.length) throw new Error('Empty Claude catalog');
+      this.cached = {
+        OPTIONS: options,
+        DEFAULT: options.find(({ value }) => value === 'default')?.value ?? options[0].value,
+      };
+      this.refreshAt = Date.now() + 300_000;
+    } catch {
+      // Never advertise every historical version when the CLI is offline.
+      this.cached ??= { OPTIONS: [CLAUDE_PREDEFINED_MODELS.OPTIONS[0]], DEFAULT: 'default' };
+      this.refreshAt = Date.now() + 30_000;
+    }
+    return this.cached;
   }
 
   async getCurrentActiveModel(sessionId?: string): Promise<ProviderCurrentActiveModel> {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  ClaudeProviderModels,
   CLAUDE_PREDEFINED_MODELS,
   CLAUDE_ULTRACODE_EFFORT,
   extractClaudeEventModel,
@@ -152,4 +153,27 @@ test('falls back to the message model when every content hit is a placeholder', 
     ),
     'claude-sonnet-5',
   );
+});
+
+test('shares discovery, follows agent order and omits unavailable versions', async () => {
+  let calls = 0;
+  const catalog = new ClaudeProviderModels(async () => {
+    calls++;
+    return [
+      { value: 'opus', displayName: 'Opus 5.5', description: '', resolvedModel: 'claude-opus-5-5',
+        supportedEffortLevels: ['medium', 'high'] },
+      { value: 'new', displayName: 'New', description: '', supportsEffort: false },
+    ];
+  });
+  const [menu] = await Promise.all([catalog.getSupportedModels(), catalog.getSupportedModels()]);
+  assert.equal(await catalog.getSupportedModels(), menu);
+  assert.equal(calls, 1);
+  assert.equal(menu.DEFAULT, 'opus');
+  assert.deepEqual(menu.OPTIONS.map(m => m.label), ['Opus 5.5', 'New']);
+  assert.deepEqual(menu.OPTIONS[0].effort?.values.map(v => v.value), ['medium', 'high']);
+});
+
+test('failed discovery offers only the agent default', async () => {
+  const catalog = new ClaudeProviderModels(async () => { throw new Error('offline'); });
+  assert.deepEqual((await catalog.getSupportedModels()).OPTIONS.map(m => m.value), ['default']);
 });
