@@ -1637,7 +1637,9 @@ async function queryClaudeSDK(
     // Process streaming messages
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
     for await (const rawMessage of queryInstance) {
-      if (abortedQueries.has(queryInstance) || supersededInstances.has(queryInstance)) break;
+      // Drain late notifications until the old stream ends. Breaking here
+      // calls iterator.return() before the CLI finishes its shutdown.
+      if (abortedQueries.has(queryInstance) || supersededInstances.has(queryInstance)) continue;
       const message = rawMessage as AnyRecord;
       // Plan rate-limit readings feed the sidebar's account block; they carry
       // nothing the chat itself shows.
