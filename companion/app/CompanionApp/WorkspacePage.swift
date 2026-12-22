@@ -9,11 +9,13 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
   private let url = URL(string: "https://127.0.0.1:19443/")!
   private var completion: ((Bool) -> Void)?
 
+  private let modes: WorkspaceModes?
   private let routeKey: String?
   private var routeObservation: NSKeyValueObservation?
 
   init(token: String, identity: WorkspaceIdentity?, completion: @escaping (Bool) -> Void) {
     self.completion = completion
+    modes = identity.map(WorkspaceModes.init)
     routeKey = identity.map { "workspace.last-session.\($0.workspaceHost)/\($0.owner)" }
     preview = WorkspacePreview(origin: url)
     let config = WKWebViewConfiguration()
@@ -39,12 +41,14 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     config.userContentController.add(dragRegions, contentWorld: .defaultClient, name: "workspaceDragRegions")
     config.userContentController.add(preview, contentWorld: .defaultClient, name: "workspacePreviewLayout")
     config.userContentController.addUserScript(Self.windowIntegration)
+    modes?.install(in: config.userContentController)
     webView = WKWebView(frame: .zero, configuration: config)
     contentView = WorkspaceContentView(workspace: webView)
     preview.contentView = contentView
     super.init()
     webView.navigationDelegate = self
     webView.uiDelegate = WebPageHost.shared
+    modes?.webView = webView
     dragRegions.webView = webView
     routeObservation = webView.observe(\.url, options: [.new]) { [weak self] _, _ in
       guard let self, let key = self.routeKey, let id = self.currentSessionID else { return }
@@ -148,6 +152,15 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     source: """
       // Popups the workspace opens share this configuration; leave them alone.
       if (location.origin === 'https://127.0.0.1:19443' && !window.opener) {
+      document.documentElement.setAttribute('autocorrect', 'off');
+      document.documentElement.spellcheck = false;
+      document.addEventListener('focusin', ({target}) => {
+        if (target.matches('textarea,input,[contenteditable]') || target.isContentEditable) {
+          target.setAttribute('autocorrect', 'off');
+          target.setAttribute('autocapitalize', 'off');
+          target.spellcheck = false;
+        }
+      }, true);
       const style = document.createElement('style');
       style.textContent = `
         .fixed.inset-0.flex.bg-background:has(> .flex.min-w-0.flex-1.flex-col) {
@@ -218,6 +231,8 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     self.completion = nil
     let scripts = webView.configuration.userContentController
     scripts.removeAllUserScripts()
+    scripts.removeScriptMessageHandler(forName: "workspaceMode")
+    modes?.install(in: scripts)
     scripts.addUserScript(Self.windowIntegration)
     completion(loaded)
   }

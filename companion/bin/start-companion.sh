@@ -191,8 +191,14 @@ cleanup_on_signal() {
   exit 0
 }
 trap cleanup_on_signal TERM INT
+source "$ROOT/bin/lib/tunnel-monitor.sh"
+failures=0
+retry_after=0
+rm -f "$LOG_DIR/reconnecting"
 while true; do
-  sleep 3600 &
+  sleep 4 &
   idle_pid=$!
   wait "$idle_pid" || true
+  idle_pid=""
+  monitor_tunnels
 done

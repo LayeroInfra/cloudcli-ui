@@ -14,6 +14,26 @@ final class WorkspaceWindow: NSWindow {
 
   private var stageAccessory: NSTitlebarAccessoryViewController?
 
+  private let reconnect = NSButton()
+  private var connectionTimer: Timer?
+
+  @objc private func requestReconnect() {
+    do {
+      try Data().write(to: stateDirectory.appendingPathComponent("reconnect"), options: .atomic)
+      updateConnection()
+    } catch { NSSound.beep() }
+  }
+
+  private let stateDirectory = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent(".local/state/cloudcli-companion")
+
+  private func updateConnection() {
+    let pending = FileManager.default.fileExists(atPath: stateDirectory.appendingPathComponent("reconnect").path)
+    let retrying = FileManager.default.fileExists(atPath: stateDirectory.appendingPathComponent("reconnecting").path)
+    reconnect.isEnabled = !pending
+    reconnect.title = pending ? "Подключаем…" : retrying ? "Повторить сейчас" : "Переподключить"
+  }
+
   func showStageButton(target: AnyObject, action: Selector) {
     guard stageAccessory == nil else { return }
     let accessory = NSTitlebarAccessoryViewController()
@@ -21,13 +41,24 @@ final class WorkspaceWindow: NSWindow {
     button.bezelStyle = .inline
     button.toolTip = "Открыть стенд текущей сессии в отдельном окне"
     button.sizeToFit()
-    accessory.view = button
+    reconnect.bezelStyle = .inline
+    reconnect.target = self
+    reconnect.action = #selector(requestReconnect)
+    reconnect.toolTip = "Заново открыть SSH-соединение без перезапуска приложения"
+    updateConnection()
+    connectionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+      self?.updateConnection()
+    }
+    let controls = NSStackView(views: [reconnect, button])
+    controls.setFrameSize(NSSize(width: 256, height: 24))
+    accessory.view = controls
     accessory.layoutAttribute = .right
     addTitlebarAccessoryViewController(accessory)
     stageAccessory = accessory
   }
 
   func restoreSignInTitleBar() {
+    connectionTimer?.invalidate()
     if let accessory = stageAccessory {
       accessory.removeFromParent()
       stageAccessory = nil
@@ -55,6 +86,7 @@ final class WorkspaceWindow: NSWindow {
     let bounds = contentView.bounds
     let x = point.x - bounds.minX
     let y = contentView.isFlipped ? point.y - bounds.minY : bounds.maxY - point.y
+    if stageAccessory != nil && y < 32 && x >= bounds.width - 270 { return false }
     return dragRegions?.rectangles.contains { $0.contains(CGPoint(x: x, y: y)) } == true ||
       (y >= 0 && y < CGFloat(Self.topDragInset) && x >= 80)
   }

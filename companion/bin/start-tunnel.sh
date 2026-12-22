@@ -27,8 +27,9 @@ ssh_user="$(awk '$1 == "User" { print $2; exit }' "$SSH_DIR/config")"
 
 if [ -f "$PID_FILE" ]; then
   pid="$(cat "$PID_FILE")"
-  if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
-    if [ "$previous_ip" = "$ip" ] && [ "$previous_host" = "$WORKSPACE_HOST" ] && [ "$previous_user" = "$ssh_user" ]; then
+  if [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
+     ps -p "$pid" -o command= 2>/dev/null | grep -Eq '(^|/)ssh .*127[.]0[.]0[.]1:19443:127[.]0[.]0[.]1:9443 .*layero-workspace'; then
+    if [ "${1:-}" != --restart ] && [ "$previous_ip" = "$ip" ] && [ "$previous_host" = "$WORKSPACE_HOST" ] && [ "$previous_user" = "$ssh_user" ]; then
       echo "туннель уже работает pid=$pid"
       exit 0
     fi
@@ -44,8 +45,8 @@ ssh -F "$SSH_CONFIG" \
   -nNT \
   -o BatchMode=yes \
   -o ExitOnForwardFailure=yes \
-  -o ServerAliveInterval=15 \
-  -o ServerAliveCountMax=3 \
+  -o ServerAliveInterval=5 \
+  -o ServerAliveCountMax=2 \
   -L 127.0.0.1:19443:127.0.0.1:9443 \
   -L 127.0.0.1:19000:127.0.0.1:9000 \
   layero-workspace \
