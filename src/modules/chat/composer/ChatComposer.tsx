@@ -10,7 +10,7 @@ import type {
   RefObject,
   TouchEvent,
 } from 'react';
-import { PaperclipIcon, PencilIcon } from 'lucide-react';
+import { PaperclipIcon, PencilIcon, SquareIcon } from 'lucide-react';
 
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
 import type { AttachmentRejection, CurrentAgentAction, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
@@ -458,6 +458,17 @@ export default function ChatComposer({
               modelsLoading={modelsLoading}
             />
 
+            {activity?.background && (
+              <button
+                type="button"
+                disabled={!canAbortSession}
+                onClick={onAbortSession}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
+              >
+                <SquareIcon size={12} fill="currentColor" />
+                {t('input.stop')}
+              </button>
+            )}
             {(isLoading || activity?.background) && hasAnyInput ? (
               // The caret-trigger menu only replaces the plain button when there is
               // something to send: an empty composer during a turn keeps the

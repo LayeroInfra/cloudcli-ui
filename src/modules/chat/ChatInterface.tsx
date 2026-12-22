@@ -501,7 +501,7 @@ function ChatInterface({
               // scrollable at all and never emits `scroll`. Wheel and touch are
               // then the only way to reach the top pager or the "load all" overlay.
               onWheel={handleScroll}
-              onTouchMove={handleScroll}
+              onTouchMove={() => handleScroll({})}
               isLoadingSessionMessages={isLoadingSessionMessages}
               isProcessing={isProcessing}
               hasActivityIndicator={hasActivityIndicator}

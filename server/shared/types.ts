@@ -868,6 +868,8 @@ export type ProviderRuntimeContext = {
   // return type is the SDK's own `Query`) and a test's scripted stand-in.
   createQuery?: (input: { prompt: AsyncIterable<unknown>; options: AnyRecord }) => AsyncIterable<unknown> & {
     interrupt(): Promise<unknown>;
+    /** Close only this query when the Claude control channel stops responding. */
+    close?(): void;
     stopTask?(taskId: string): Promise<void>;
   };
 };

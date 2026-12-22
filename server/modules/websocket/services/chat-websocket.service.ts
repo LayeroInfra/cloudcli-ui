@@ -727,6 +727,11 @@ async function handleChatAbort(
 
   const run = chatRunRegistry.getRun(sessionId);
   if (!run || run.status !== 'running') {
+    // A completed turn may still own a held process and live task cards.
+    if (dependencies.runtime.hasBackgroundWork(sessionId)) {
+      const session = sessionsDb.getSessionById(sessionId);
+      if (session && await dependencies.runtime.abort(session.provider as LLMProvider, sessionId)) return;
+    }
     sendProtocolError(ws, 'NO_ACTIVE_RUN', `Session "${sessionId}" has no active run.`, sessionId);
     return;
   }
