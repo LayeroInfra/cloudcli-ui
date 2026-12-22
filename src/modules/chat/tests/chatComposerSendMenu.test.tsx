@@ -275,3 +275,12 @@ test('supportsSideQuestions false leaves the side-question button out of the bac
     .filter((name) => name !== '');
   assert.deepEqual(names, ['Cancel', 'Queue', 'Send anyway']);
 });
+
+test('background work can be stopped without submitting the draft', () => {
+  const onAbortSession = vi.fn();
+  const onSubmit = vi.fn();
+  render(<UiPreferencesProvider><ChatComposer {...props({ activity: BACKGROUND, onAbortSession, onSubmit })} /></UiPreferencesProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  assert.equal(onAbortSession.mock.calls.length, 1);
+  assert.equal(onSubmit.mock.calls.length, 0);
+});

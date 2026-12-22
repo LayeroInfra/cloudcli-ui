@@ -119,7 +119,7 @@ type ScrollRestoreState = {
 
 function captureScrollRestoreState(container: HTMLDivElement): ScrollRestoreState {
   const containerBounds = container.getBoundingClientRect();
-  const anchor = Array.from(container.querySelectorAll<HTMLElement>('.chat-message'))
+  const anchor = Array.from(container.querySelectorAll<HTMLElement>('[data-transcript-row]'))
     .find((element) => element.getBoundingClientRect().bottom >= containerBounds.top)
     ?? null;
 
@@ -330,7 +330,7 @@ export function useChatSessionState({
   // indicator but is not a response in flight: the composer can send.
   const sessionActivity = (activeSessionId && processingSessions?.get(activeSessionId)) || null;
   const isProcessing = sessionActivity !== null && !sessionActivity.background;
-  const canAbortSession = isProcessing && sessionActivity.canInterrupt;
+  const canAbortSession = Boolean(sessionActivity?.background || (isProcessing && sessionActivity.canInterrupt));
 
   // Ref mirror so effects can read the latest map without re-running on
   // every activity transition.
@@ -465,6 +465,11 @@ export function useChatSessionState({
     container.scrollTop = container.scrollHeight;
   }, []);
 
+  const followSentMessage = useCallback(() => {
+    if (!isUserScrolledUpRef.current && !searchScrollActiveRef.current &&
+        activeSessionIdRef.current === selectedSession?.id) scrollToBottom();
+  }, [scrollToBottom, selectedSession?.id]);
+
   const scrollToBottomAndReset = useCallback(() => {
     scrollToBottom();
     if (allMessagesLoaded) {
@@ -478,7 +483,7 @@ export function useChatSessionState({
     const container = scrollContainerRef.current;
     if (!container) return false;
     const { scrollTop, scrollHeight, clientHeight } = container;
-    return scrollHeight - scrollTop - clientHeight < 50;
+    return scrollHeight - scrollTop - clientHeight <= 2;
   }, []);
 
   const loadOlderMessages = useCallback(
@@ -500,6 +505,7 @@ export function useChatSessionState({
             && activeSessionIdRef.current === selectedSession.id
           ),
         });
+        if (!isActiveRef.current || activeSessionIdRef.current !== selectedSession.id) return false;
         const { slot, prependedCount } = result;
         setHasMoreMessages(slot.hasMore);
         setTotalMessages(slot.total);
@@ -541,12 +547,24 @@ export function useChatSessionState({
     [hasMoreMessages, isActive, isLoadingMoreMessages, selectedProject, selectedSession, sessionStore],
   );
 
+  // Wheel and touch events precede the actual scroll. Do not read layout or
+  // fetch pages here; cancel pending auto-follow before the next animation frame.
+  const interruptAutoScroll = useCallback((event: { deltaY?: number }) => {
+    if (event.deltaY !== undefined && event.deltaY >= 0) return;
+    pendingInitialScrollRef.current = false;
+    isUserScrolledUpRef.current = true;
+  }, []);
+
   const handleScroll = useCallback(async () => {
     if (!isActive) return;
     const container = scrollContainerRef.current;
     if (!container) return;
 
     const nearBottom = isNearBottom();
+    isUserScrolledUpRef.current = !nearBottom;
+    if (!nearBottom && container.scrollTop < scrollPositionRef.current.top) {
+      pendingInitialScrollRef.current = false;
+    }
     setIsUserScrolledUp(!nearBottom);
     scrollPositionRef.current = {
       height: container.scrollHeight,
@@ -596,9 +614,11 @@ export function useChatSessionState({
           anchor.getBoundingClientRect().top
           - container.getBoundingClientRect().top
         );
-        container.scrollTop += nextAnchorOffset - anchorOffset;
+        // Preserve movement since the request started, including trackpad
+        // momentum. Only compensate for the rows inserted above the anchor.
+        container.scrollTop += nextAnchorOffset - anchorOffset + (container.scrollTop - top);
       } else {
-        container.scrollTop = top + Math.max(container.scrollHeight - height, 0);
+        container.scrollTop += Math.max(container.scrollHeight - height, 0);
       }
       pendingScrollRestoreRef.current = null;
       return;
@@ -837,7 +857,7 @@ export function useChatSessionState({
 
           if (shouldStickToBottom) {
             setTimeout(() => {
-              if (!isUserScrolledUpRef.current) {
+              if (activeSessionIdRef.current === selectedSession.id && !isUserScrolledUpRef.current && !searchScrollActiveRef.current) {
                 scrollToBottom();
               }
             }, 200);
@@ -1019,18 +1039,19 @@ export function useChatSessionState({
     if (searchScrollActiveRef.current) return;
 
     if (!isUserScrolledUp) {
-      setTimeout(() => {
-        if (!isUserScrolledUpRef.current) {
+      const timer = setTimeout(() => {
+        if (!isUserScrolledUpRef.current && !searchScrollActiveRef.current) {
           scrollToBottom();
         }
       }, 50);
+      return () => clearTimeout(timer);
     }
   }, [chatMessages.length, isActive, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    container.addEventListener('scroll', handleScroll);
+    container.addEventListener('scroll', handleScroll, { passive: true });
     return () => container.removeEventListener('scroll', handleScroll);
   }, [handleScroll]);
 
@@ -1064,7 +1085,7 @@ export function useChatSessionState({
         ),
       });
 
-      if (currentSessionId !== requestSessionId) return;
+      if (activeSessionIdRef.current !== requestSessionId) return;
 
       if (slot) {
         if (scrollRestoreState) {
@@ -1096,7 +1117,7 @@ export function useChatSessionState({
       isLoadingMoreRef.current = false;
       setIsLoadingAllMessages(false);
     }
-  }, [isActive, selectedSession, selectedProject, isLoadingAllMessages, currentSessionId, sessionStore]);
+  }, [isActive, selectedSession, selectedProject, isLoadingAllMessages, sessionStore]);
 
   /**
    * Fetches the whole transcript into the store and returns it, without
@@ -1189,9 +1210,9 @@ export function useChatSessionState({
     showLoadAllOverlay,
     createDiff,
     scrollContainerRef,
-    scrollToBottom,
+    scrollToBottom: followSentMessage,
     scrollToBottomAndReset,
-    handleScroll,
+    handleScroll: interruptAutoScroll,
     requestLatestMessages,
   };
 }

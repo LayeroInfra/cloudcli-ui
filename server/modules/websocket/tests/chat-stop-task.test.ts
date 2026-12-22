@@ -56,6 +56,11 @@ async function withGateway(
       { user: { id: 1 } } as never,
       {
         runtime: {
+          hasBackgroundWork: (sessionId: string) => sessionId === SESSION_ID,
+          abort: async (provider: string, sessionId: string) => {
+            stops.push({ provider, sessionId, taskId: '*' });
+            return true;
+          },
           stopBackgroundTask: async (provider: string, sessionId: string, taskId: string) => {
             stops.push({ provider, sessionId, taskId });
             if (taskId === 'stuck') {
@@ -139,5 +144,14 @@ test('a stop for a session that does not exist is refused', async () => {
 
     assert.equal(stops.length, 0);
     assert.equal(socket.frames.at(-1)?.code, 'SESSION_NOT_FOUND');
+  });
+});
+
+test('chat.abort reaches the held process after the foreground turn ends', async () => {
+  await withGateway('task-1', async ({ socket, stops }) => {
+    socket.emit('message', JSON.stringify({ type: 'chat.abort', sessionId: SESSION_ID }));
+    await settle();
+    assert.deepEqual(stops, [{ provider: 'claude', sessionId: SESSION_ID, taskId: '*' }]);
+    assert.deepEqual(socket.frames, []);
   });
 });

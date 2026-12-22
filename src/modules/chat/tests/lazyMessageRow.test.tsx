@@ -229,3 +229,27 @@ describe('LazyMessageRow', () => {
     expect(StubIntersectionObserver.instances).toHaveLength(0);
   });
 });
+
+it('keeps the viewed row stable when an earlier placeholder expands in WebKit', () => {
+  vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+  let resized!: (entries: Partial<ResizeObserverEntry>[]) => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: typeof resized) { resized = callback; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
+  const { container } = render(<Harness initiallyNearViewport={false} />);
+  const pane = container.firstElementChild as HTMLElement;
+  const row = pane.firstElementChild as HTMLElement;
+  Object.defineProperty(pane, 'clientHeight', { value: 500 });
+  pane.scrollTop = 800;
+  row.getBoundingClientRect = () => ({ top: -150 }) as DOMRect;
+  const report = (height: number) => resized([{ target: row, contentRect: { height } as DOMRectReadOnly }]);
+  report(100);
+  report(375);
+  expect(pane.scrollTop).toBe(1075);
+  row.getBoundingClientRect = () => ({ top: 20 }) as DOMRect;
+  report(420);
+  expect(pane.scrollTop).toBe(1075);
+});

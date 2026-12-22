@@ -70,6 +70,7 @@ type ActiveSession = {
   instance: ClaudeQuery;
   startTime: number;
   status: 'active' | 'aborted';
+  turnFinished: boolean;
   writer: ClaudeRuntimeWriter | null;
   releaseInput: (() => void) | null;
   // Set the moment `releaseInput` actually runs (idle ceiling, or the turn
@@ -132,7 +133,7 @@ const pendingToolApprovals = new Map<string, ToolApprovalResolver>();
 // Sessions cancelled via abort-session. The abort handler already sent the
 // terminal `complete` (aborted: true) to the client, so the run loop must not
 // emit a second one when its generator winds down.
-const abortedSessionIds = new Set<string>();
+const abortedQueries = new WeakSet<ClaudeQuery>();
 // Query instances interrupted because a newer run took over their session id
 // (see addSession). Their run loops must stay silent on wind-down: the map
 // entry, the abort flag, and all client-facing events belong to the new run.
@@ -497,7 +498,7 @@ function addSession(
   // found nothing to interrupt). Overwriting it here would strand its
   // generator forever — this map entry is the only handle for interrupting
   // it. Stop it directly rather than via abortClaudeSDKSession, whose
-  // session-keyed abortedSessionIds flag would be consumed by the new run
+  // old cancellation flag would be consumed by the new run
   // and suppress its terminal `complete`.
   const superseding = Boolean(
     existing && existing.status === 'active' && existing.instance && existing.instance !== queryInstance
@@ -519,6 +520,7 @@ function addSession(
     instance: queryInstance,
     startTime: carried?.startTime || Date.now(),
     status: 'active',
+    turnFinished: false,
     writer,
     // Set the moment `releaseInput` actually runs (idle ceiling, or the turn
     // ending with no background work left). A native side question writes
@@ -1556,8 +1558,10 @@ async function queryClaudeSDK(
     // Settles a turn whose `result` has arrived: tells the client the turn is
     // over, then holds the process for background work or lets it go.
     const settleTurnResult = () => {
+      const entry = getSession(sessionKey()!);
+      if (entry && entry.instance === queryInstance) entry.turnFinished = true;
       // The turn is done as far as the client is concerned.
-      const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
+      const abortPending = Boolean(queryInstance && abortedQueries.has(queryInstance));
       const stillOutstanding = backgroundWork.hasOutstanding(sessionKey()!);
       if (!turnCompleteSent && !abortPending) {
         turnCompleteSent = true;
@@ -1633,6 +1637,7 @@ async function queryClaudeSDK(
     // Process streaming messages
     console.log('Starting async generator loop for session:', capturedSessionId || 'NEW');
     for await (const rawMessage of queryInstance) {
+      if (abortedQueries.has(queryInstance) || supersededInstances.has(queryInstance)) break;
       const message = rawMessage as AnyRecord;
       // Plan rate-limit readings feed the sidebar's account block; they carry
       // nothing the chat itself shows.
@@ -1772,7 +1777,7 @@ async function queryClaudeSDK(
       }
 
       if (message.type === 'result') {
-        const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
+        const abortPending = Boolean(queryInstance && abortedQueries.has(queryInstance));
         if (pendingSteerIds.size > 0 && !abortPending) {
           // The turn ended before Claude reached a tool-call boundary, so the
           // steered messages it never read are still queued in the CLI, which
@@ -1802,7 +1807,7 @@ async function queryClaudeSDK(
     // Send the terminal completion event — skipped for aborted runs, whose
     // terminal `complete` (aborted: true) was already sent by abort-session, and
     // for runs that already reported completion when their `result` arrived.
-    const wasAborted = !superseded && sessionKey() ? abortedSessionIds.delete(sessionKey()!) : false;
+    const wasAborted = !superseded && Boolean(queryInstance && abortedQueries.has(queryInstance));
     if (!turnCompleteSent && !superseded) {
       turnCompleteSent = true;
       if (!wasAborted) {
@@ -1833,7 +1838,7 @@ async function queryClaudeSDK(
       return;
     }
 
-    const wasAborted = sessionKey() ? abortedSessionIds.delete(sessionKey()!) : false;
+    const wasAborted = Boolean(queryInstance && abortedQueries.has(queryInstance));
     if (wasAborted) {
       // The abort already produced the terminal complete; a generator throw
       // caused by interrupt() is expected noise, not a user-facing error. It
@@ -1891,40 +1896,53 @@ async function queryClaudeSDK(
  * @param {string} sessionId - Session identifier
  * @returns {boolean} True if session was aborted, false if not found
  */
-async function abortClaudeSDKSession(sessionId: string) {
+async function abortClaudeSDKSession(sessionId: string, timeoutMs = 1500) {
   const session = getSession(sessionId);
+  if (!session) return false;
+  const { instance } = session;
+  const pending = stoppingQueries.get(instance);
+  if (pending) return pending;
+  const stop = stopQuery(sessionId, session, timeoutMs)
+    .finally(() => stoppingQueries.delete(instance));
+  stoppingQueries.set(instance, stop);
+  return stop;
+}
 
-  if (!session) {
-    console.log(`Session ${sessionId} not found`);
-    return false;
-  }
+const stoppingQueries = new WeakMap<ClaudeQuery, Promise<boolean>>();
 
+async function stopQuery(sessionId: string, session: ActiveSession, timeoutMs: number) {
+  const { instance } = session;
+  const tasks = backgroundWork.outstanding(sessionId);
+  abortedQueries.add(instance);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    console.log(`Aborting SDK session: ${sessionId}`);
-
-    // Mark before interrupting so the run loop knows not to emit its own
-    // terminal complete (the abort handler sends the aborted one).
-    abortedSessionIds.add(sessionId);
-
-    // Call interrupt() on the query instance
-    await session.instance.interrupt();
-
-    // Release the held stdin stream; without this the CLI stays up for the rest
-    // of the post-turn hold even though the user cancelled.
+    // Send task stops before releasing stdin. A stuck CLI can ignore both
+    // controls, so never let its interrupt acknowledgement block the socket.
+    for (const task of tasks) {
+      void Promise.resolve().then(() => instance.stopTask?.(task.taskId)).catch(() => {});
+    }
+    const interrupted = await Promise.race([
+      Promise.resolve().then(() => instance.interrupt()).then(() => true, () => false),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); }),
+    ]);
+    if (!interrupted && !instance.close) {
+      abortedQueries.delete(instance);
+      return false;
+    }
+    instance.close?.();
     session.releaseInput?.();
-
-    // Update session status
-    session.status = 'aborted';
-
-    // Clean up session
-    removeSession(sessionId);
-
+    const current = getSession(sessionId);
+    if (current && current.instance !== instance) return true;
+    if (current) removeSession(sessionId);
+    for (const task of tasks) {
+      session.writer?.send(createNormalizedMessage({
+        kind: 'task_status', event: 'updated', provider: 'claude', sessionId,
+        taskId: task.taskId, toolUseId: task.toolUseId, status: 'stopped',
+      }));
+    }
     return true;
-  } catch (error) {
-    console.error(`Error aborting session ${sessionId}:`, error);
-    // The run keeps going; let it emit its own terminal complete.
-    abortedSessionIds.delete(sessionId);
-    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1998,6 +2016,12 @@ async function runClaudeSDKTaskStop(sessionId: string, taskId: string, confirmMs
   if (!session || !stopTask || !backgroundWork.has(sessionId, taskId)) {
     return false;
   }
+  // Once the idle ceiling closes stdin, the SDK silently drops control
+  // messages. For a lone held task there is no sibling to disturb.
+  if (session.inputReleased && session.turnFinished && session.instance.close &&
+      backgroundWork.outstanding(sessionId).length === 1) {
+    return abortClaudeSDKSession(sessionId, 0);
+  }
   // Not awaited: the CLI may answer late or never, and the task leaving the
   // tracker is what counts, so one deadline covers both waits.
   let answered = false;
@@ -2009,10 +2033,15 @@ async function runClaudeSDKTaskStop(sessionId: string, taskId: string, confirmMs
   );
   const deadline = Date.now() + confirmMs;
   while (backgroundWork.has(sessionId, taskId)) {
-    if (failed) {
-      throw failure;
-    }
-    if (Date.now() >= deadline) {
+    if (getSession(sessionId)?.instance !== session.instance) return false;
+    if (failed || Date.now() >= deadline) {
+      // Only a completed turn with a single outstanding task can safely
+      // sacrifice its held CLI. Never interrupt siblings or an active turn.
+      if (session.turnFinished && session.instance.close &&
+          backgroundWork.outstanding(sessionId).length === 1) {
+        return abortClaudeSDKSession(sessionId);
+      }
+      if (failed) throw failure;
       throw new Error(answered
         ? `Claude Code acknowledged the stop, but background task "${taskId}" is still running.`
         : `Claude Code did not answer the stop of background task "${taskId}".`);

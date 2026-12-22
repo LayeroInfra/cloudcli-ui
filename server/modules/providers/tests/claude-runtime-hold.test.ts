@@ -7,6 +7,7 @@ import test from 'node:test';
 import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { CLAUDE_PREDEFINED_MODELS } from '@/modules/providers/list/claude/claude-models.provider.js';
 import {
+  abortClaudeSDKSession,
   listClaudeSDKBackgroundWork,
   queryClaudeSDK,
   stopClaudeSDKTask,
@@ -31,6 +32,8 @@ type Scripted = {
   stopped: string[];
   /** When set, stop_task is recorded but never answered. */
   stopHangs: boolean;
+  allowClose: boolean;
+  closed: boolean;
 };
 
 /** A stand-in for the SDK query: yields what the test emits, and reads the held prompt to notice its release. */
@@ -46,6 +49,8 @@ function createScriptedQuery(): { createQuery: NonNullable<ProviderRuntimeContex
     released: () => released,
     stopped,
     stopHangs: false,
+    allowClose: false,
+    closed: false,
   };
 
   const createQuery: NonNullable<ProviderRuntimeContext['createQuery']> = ({ prompt }) => {
@@ -69,8 +74,8 @@ function createScriptedQuery(): { createQuery: NonNullable<ProviderRuntimeContex
       }
     })();
 
-    return Object.assign(iterator, {
-      interrupt: async () => {},
+    return Object.assign(Object.defineProperty(iterator, "close", { get: () => script.allowClose ? () => { script.closed = true; script.end(); } : undefined }), {
+      interrupt: async () => { if (script.stopHangs) await new Promise(() => {}); },
       stopTask: async (taskId: string) => {
         stopped.push(taskId);
         if (script.stopHangs) await new Promise(() => {});
@@ -362,5 +367,39 @@ test('a turn whose tool emits no task events still holds on the static rule', as
     await settle();
 
     assert.equal(script.released(), false, 'Monitor reports no task, so the launch rule decides');
+  });
+});
+
+test('a stuck interrupt cannot strand a session or its background cards', async () => {
+  await withRun(async ({ script, sent }) => {
+    script.allowClose = script.stopHangs = true;
+    script.emit(init());
+    script.emit(taskStarted('t1', 'tool_1', 'local_bash'));
+    await waitFor(() => listClaudeSDKBackgroundWork().length === 1);
+    assert.equal(await abortClaudeSDKSession(SESSION_ID, 30), true);
+    assert.equal(script.closed, true);
+    assert.deepEqual(listClaudeSDKBackgroundWork(), []);
+    assert.ok(sent.some(m => m.kind === 'task_status' && m.status === 'stopped'));
+  });
+});
+
+test('a refused stop closes only an isolated post-turn task', async () => {
+  await withRun(async ({ script, sent }) => {
+    script.allowClose = true;
+    script.emit(init());
+    script.emit(taskStarted('t1', 'tool_1', 'local_bash'));
+    await waitFor(() => listClaudeSDKBackgroundWork().length === 1);
+    await assert.rejects(stopClaudeSDKTask(SESSION_ID, 't1', 20), /still running/);
+    assert.equal(script.closed, false);
+    script.emit(taskStarted('t2', 'tool_2', 'local_bash'));
+    script.emit(result());
+    await waitFor(() => sent.some(m => m.kind === 'complete'));
+    await assert.rejects(stopClaudeSDKTask(SESSION_ID, 't1', 20), /still running/);
+    assert.equal(script.closed, false);
+    script.emit(taskNotification('t2', 'tool_2', 'stopped'));
+    await waitFor(() => listClaudeSDKBackgroundWork()[0]?.tasks.length === 1);
+    assert.equal(await stopClaudeSDKTask(SESSION_ID, 't1', 20), true);
+    assert.equal(script.closed, true);
+    assert.deepEqual(listClaudeSDKBackgroundWork(), []);
   });
 });

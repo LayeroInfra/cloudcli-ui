@@ -22,12 +22,16 @@ export function useLazyRowObserver(
   scrollContainerRef: RefObject<HTMLDivElement>,
 ): LazyRowObserver | null {
   const observerRef = useRef<IntersectionObserver | null>(null);
+  const resizeRef = useRef<ResizeObserver | null>(null);
+  const heights = useRef(new WeakMap<Element, number>());
   const callbacksRef = useRef(new Map<Element, (isNearViewport: boolean) => void>());
   const isSupported = typeof IntersectionObserver !== 'undefined';
 
   useEffect(() => () => {
     observerRef.current?.disconnect();
     observerRef.current = null;
+    resizeRef.current?.disconnect();
+    resizeRef.current = null;
   }, []);
 
   const observe = useCallback<LazyRowObserver['observe']>((element, onNearViewportChange) => {
@@ -52,10 +56,34 @@ export function useLazyRowObserver(
       });
     }
 
+    // WebKit does not reliably anchor the viewport when a placeholder
+    // above it turns into a tall message. Batch all geometry reads, then
+    // adjust once. The pane disables native anchoring to avoid double shifts.
+    if (!resizeRef.current && typeof ResizeObserver !== 'undefined') {
+      resizeRef.current = new ResizeObserver((entries) => {
+        const pane = scrollContainerRef.current;
+        if (!pane || !pane.clientHeight) return;
+        const top = pane.getBoundingClientRect().top;
+        let delta = 0;
+        for (const entry of entries) {
+          if (!callbacksRef.current.has(entry.target)) continue;
+          const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+          const previous = heights.current.get(entry.target);
+          heights.current.set(entry.target, height);
+          if (previous === undefined || previous === height) continue;
+          const rect = entry.target.getBoundingClientRect();
+          if (rect.top - delta + previous <= top) delta += height - previous;
+        }
+        if (delta) pane.scrollTop += delta;
+      });
+    }
     callbacksRef.current.set(element, onNearViewportChange);
+    resizeRef.current?.observe(element);
     observerRef.current.observe(element);
     return () => {
       callbacksRef.current.delete(element);
+      resizeRef.current?.unobserve(element);
+      heights.current.delete(element);
       observerRef.current?.unobserve(element);
     };
   }, [scrollContainerRef]);

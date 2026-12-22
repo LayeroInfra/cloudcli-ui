@@ -17,7 +17,7 @@ import type { LazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
  *
  * The placeholder reuses the row's last measured height, so scrolling back
  * through previously seen content changes no scroll geometry at all; rows
- * never yet measured use an estimate and rely on browser scroll anchoring
+ * never yet measured use an estimate and rely on the shared row observer
  * while they settle.
  */
 
@@ -80,6 +80,7 @@ export default function LazyMessageRow({
   return (
     <div
       ref={elementRef}
+      data-transcript-row=""
       data-message-timestamp={timestamp || undefined}
       className={className}
       style={isMounted ? undefined : { height: measuredHeight ?? ESTIMATED_ROW_HEIGHT_PX }}
