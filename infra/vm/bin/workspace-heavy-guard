@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Reject heavy local commands before the Claude Bash tool executes them."""
+import json
+import re
+import sys
+
+HEAVY = re.compile(r"""(?ix)
+    (?:^|[\s;&|()/'"])(?:
+      (?:npm|pnpm|yarn|bun)\s+(?:--[\w-]+(?:=\S+)?\s+)*(?:(?:ci|install|i|test|t|exec)\b|(?:run(?:-script)?\s+)?(?:dev|build|lint|typecheck|test|e2e)\b)
+      |npx\s+(?:--?\S+\s+)*(?:playwright|vite|vitest|tsc|esbuild|webpack)
+      |go\s+(?:(?:build|test|run|install|vet|get|generate)\b|mod\s+(?:download|tidy))
+      |(?:docker|podman)\s+(?:buildx?\b|compose\s+(?:up|build)|run\b)
+      |make\s+(?:-\S+\s+)*(?:check|ship|test|build|image|lint|e2e|typecheck)\b
+      |(?:playwright(?:-core)?|chromium(?:-browser)?|chrome(?:-headless-shell)?|headless_shell|vitest|vite|tsc|esbuild|webpack|pytest)(?=$|[\s./;'"&|])
+      |systemd-run\b
+    )
+""")
+if __name__ == "__main__":
+    command = json.load(sys.stdin).get("tool_input", {}).get("command", "")
+    # Ignore only the literal, allowlisted Woodpecker invocation. Keep
+    # checking the rest of a compound command, including shell substitutions.
+    command = re.sub(r"\bworkspace-trigger-make\s+frontend\s+playwright\b", "workspace-trigger-job", command)
+    if HEAVY.search(command) or re.search(r"""(?:require\(|import\(|from\s+)\s*['"](?:@playwright/|playwright|puppeteer)""", command):
+        print("VM resource policy: use workspace-trigger-make <repo> <target> --ref <branch> --wait "
+              "or workspace-trigger-build --ref <branch> --then-stage --wait. "
+              "If the Mac is offline, wait for the runner.", file=sys.stderr)
+        sys.exit(2)

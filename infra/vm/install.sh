@@ -230,6 +230,30 @@ fi
 
 # ---------------------------------------------------------------- systemd user units
 
+# Preserve other Claude preferences and hooks on upgrades.
+if python3 - "$MODE" "$BIN/workspace-heavy-guard" <<'PYHOOK'
+import json, os, sys, tempfile
+from pathlib import Path
+path = Path.home() / ".claude/settings.json"
+settings = json.loads(path.read_text()) if path.exists() else {}
+entries = settings.setdefault("hooks", {}).setdefault("PreToolUse", [])
+if any(e.get("matcher") == "Bash" and any(h.get("command") == sys.argv[2]
+       for h in e.get("hooks", [])) for e in entries):
+    sys.exit(0)
+if sys.argv[1] == "check":
+    sys.exit(3)
+entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": sys.argv[2], "timeout": 5}]})
+path.parent.mkdir(mode=0o700, exist_ok=True)
+with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+    json.dump(settings, f, indent=2, ensure_ascii=False)
+os.replace(f.name, path)
+PYHOOK
+then :
+else
+  rc=$?
+  if [ "$rc" = 3 ]; then drift "missing Claude heavy command guard"; else exit "$rc"; fi
+fi
+
 say "systemd units"
 UNITS_CHANGED=0
 unit_changed() { CHANGED_UNITS+=("$1"); UNITS_CHANGED=1; }
@@ -261,7 +285,7 @@ for live in "$HOME/.config/systemd/user.control/frontend-cloudcli.service.d/"50-
   else drift "$live (replaced by infra/vm/systemd/frontend-cloudcli.service.d/memory.conf)"; fi
 done
 
-SERVICES=(forgejo.service woodpecker-server.service frontend-cloudcli.service workspace-gateway.service cloudui-live.service workspace-built-preview.service workspace-built-preview-refresh.timer)
+SERVICES=(forgejo.service woodpecker-server.service frontend-cloudcli.service workspace-gateway.service cloudui-live.service workspace-built-preview.service workspace-built-preview-refresh.timer workspace-clean.timer workspace-heavy-watch.service)
 # What a restart would actually change: the unit's effective settings, not its file text.
 EFFECTIVE=ExecStart,Environment,EnvironmentFiles,WorkingDirectory,BindPaths,MemoryMax,MemoryHigh,UMask,OOMScoreAdjust,Restart,Slice
 effective() { systemctl --user show "$1" -p "$EFFECTIVE" 2>/dev/null | sed -E 's/ ; (start_time|stop_time|pid|code|status)=[^;}]*//g'; }
@@ -421,6 +445,8 @@ fi
 # ---------------------------------------------------------------- the rest of the services
 
 say "services"
+start_or_restart workspace-clean.timer "$(changed_flag workspace-clean.timer)"
+start_or_restart workspace-heavy-watch.service "$(changed_flag workspace-heavy-watch.service)"
 start_or_restart workspace-gateway.service "$(changed_flag workspace-gateway.service "$GATEWAY_CHANGED")"
 if [ -f "$HOME/.local/share/cloudcli-releases/workspace-ui/SHIPPED_FROM" ]; then
   # Restarting it drops every chat session and terminal: only on request.

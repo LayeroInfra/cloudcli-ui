@@ -76,22 +76,20 @@ cat >"$PLIST_DST" <<EOF
 EOF
 
 start_ui_tunnel() {
-  if ! "$ROOT/bin/start-tunnel.sh"; then
-    _alert "Не удалось поднять туннель к ${WORKSPACE_HOST}. Проверьте DNS и логи: ${LOG_DIR}/tunnel.log"
-    return 1
-  fi
-
   local attempt
-  for ((attempt = 0; attempt < 15; attempt++)); do
-    if curl --noproxy '*' -fsk -m2 -o /dev/null "${UI_URL}/api/auth/status"; then
-      trust_workspace_cert || true
-      return 0
+  while true; do
+    if "$ROOT/bin/start-tunnel.sh"; then
+      for ((attempt=0; attempt<5; attempt++)); do
+        if curl --noproxy '*' -fsk -m 5 -o /dev/null "${UI_URL}/api/auth/status"; then
+          trust_workspace_cert || true
+          return 0
+        fi
+        sleep 1
+      done
     fi
-    sleep 0.5
+    echo "$(date +%FT%T%z) waiting for SSH and Workspace API" >> "$LOG_DIR/tunnel.log"
+    sleep 5
   done
-
-  _alert "UI на localhost не ответил. Туннель поднят, но :19443 молчит — см. ${LOG_DIR}/tunnel.log"
-  return 1
 }
 
 token=""

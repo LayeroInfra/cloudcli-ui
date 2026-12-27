@@ -10,7 +10,7 @@
 #   checks, stage  the commit being checked or staged (WORKSPACE_{CHECKS,STAGE}_SHA,
 #                  else the tip of the VM checkout's branch)
 #   deploy         origin/main on GitHub — what is being shipped
-#   make           the tip of the VM checkout's branch
+#   make           installed runner for frontend and Go, VM checkout otherwise
 #
 # The commit's companion/bin is unpacked (git archive) into
 # ~/.cache/layero-workspace/runner/<sha>, one directory per commit, so jobs on
@@ -48,6 +48,13 @@ run_installed() {
   exec "$INSTALLED/workspace-run-$JOB"
 }
 [ "${WORKSPACE_RUNNER:-commit}" = installed ] && run_installed "WORKSPACE_RUNNER=installed"
+
+# An unrelated, older VM checkout must not override the Mac's make capabilities.
+if [ "$JOB" = make ]; then
+  case "${WORKSPACE_MAKE_REPO:-}:${WORKSPACE_MAKE_TARGET:-}" in
+    frontend:*|core:test-s3gw|core:go-build) run_installed "Mac toolchain" ;;
+  esac
+fi
 
 # fetch_commit: puts the job's commit into $RUNNER/repo.git and prints its sha.
 fetch_commit() {

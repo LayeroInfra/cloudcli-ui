@@ -45,15 +45,26 @@ ssh -F "$SSH_CONFIG" \
   -nNT \
   -o BatchMode=yes \
   -o ExitOnForwardFailure=yes \
-  -o ServerAliveInterval=5 \
-  -o ServerAliveCountMax=2 \
+  -o ConnectTimeout=20 \
+  -o ServerAliveInterval=10 \
+  -o ServerAliveCountMax=3 \
   -L 127.0.0.1:19443:127.0.0.1:9443 \
   -L 127.0.0.1:19000:127.0.0.1:9000 \
   layero-workspace \
   >>"$LOG_DIR/tunnel.log" 2>&1 &
 echo $! > "$PID_FILE"
-sleep 1
-if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+ssh_pid=$!
+# A running ssh process can still be waiting for the remote banner.
+for ((attempt=0; attempt<48; attempt++)); do
+  kill -0 "$ssh_pid" 2>/dev/null || break
+  listeners=$(/usr/sbin/lsof -nP -a -p "$ssh_pid" -iTCP -sTCP:LISTEN 2>/dev/null || true)
+  if [[ "$listeners" == *"127.0.0.1:19443 "* && "$listeners" == *"127.0.0.1:19000 "* ]]; then
+    break
+  fi
+  sleep 0.5
+done
+if [[ "${listeners:-}" != *"127.0.0.1:19443 "* || "${listeners:-}" != *"127.0.0.1:19000 "* ]]; then
+  kill "$ssh_pid" 2>/dev/null || true
   rm -f "$PID_FILE"
   echo "туннель не поднялся, см. $LOG_DIR/tunnel.log" >&2
   exit 1

@@ -1,0 +1,13 @@
+[Unit]
+Description=Block local browser and build processes launched by Workspace agents
+Before=frontend-cloudcli.service
+
+[Service]
+ExecStart=%h/.local/bin/workspace-heavy-watch
+Restart=on-failure
+RestartSec=5
+MemoryMax=64M
+CPUQuota=10%
+
+[Install]
+WantedBy=default.target
