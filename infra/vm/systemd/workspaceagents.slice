@@ -1,0 +1,9 @@
+[Unit]
+Description=Workspace agents and their local subprocesses
+[Slice]
+MemoryHigh=1500M
+MemoryMax=1900M
+MemorySwapMax=768M
+CPUQuota=120%
+CPUWeight=30
+TasksMax=360

@@ -1,4 +1,10 @@
 #!/bin/bash
-# Claude session launched by CloudUI. Raised oom_score_adj: under global memory
-# pressure the kernel kills one session (or a build, 900) before the chat server (200).
-exec choom -n 400 -- "$HOME/.local/bin/claude" "$@"
+set -eu
+# Preserve the SDK stdio and cwd. Nested agents share the parent's budget.
+if grep -q '/workspaceagents.slice/' /proc/self/cgroup; then
+  exec "$HOME/.local/bin/claude" "$@"
+fi
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+exec systemd-run --user --scope --quiet --collect --slice=workspaceagents.slice \
+  -p MemoryMax=950M -p MemorySwapMax=320M -p TasksMax=120 \
+  choom -n 400 -- "$HOME/.local/bin/claude" "$@"

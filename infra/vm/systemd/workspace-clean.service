@@ -1,0 +1,11 @@
+[Unit]
+Description=Reclaim idle Workspace worktrees and Claude build caches
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/workspace-clean --apply
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=192M
+CPUQuota=40%
+TimeoutStartSec=10min

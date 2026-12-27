@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Stop new local build/browser processes from Workspace, including nested launches."""
+import os
+from pathlib import Path
+import signal
+import time
+
+BROWSERS = {"chrome", "chromium", "chrome-headless-shell", "headless_shell", "firefox"}
+TOOLS = {"esbuild", "vitest", "tsc", "webpack", "playwright", "pytest", "vite"}
+
+
+def blocked(exe, argv):
+    if exe in BROWSERS or exe in TOOLS:
+        return True
+    if exe == "go":
+        return any(arg in {"build", "vet", "generate", "run", "install", "test", "get", "mod"} for arg in argv[1:3])
+    if exe in ("docker", "podman"):
+        return any(arg in {"build", "buildx", "run", "compose"} for arg in argv[1:3])
+    if exe in ("node", "nodejs", "bun") or exe.startswith("python"):
+        for arg in argv[:4]:
+            if arg.startswith("-"):
+                continue
+            if Path(arg).stem in TOOLS or arg.endswith(("/playwright/cli.js", "/vitest/vitest.mjs")):
+                return True
+    return False
+
+
+def inspect(proc):
+    if proc.stat().st_uid != os.getuid():
+        return
+    exe = Path(os.readlink(proc / "exe")).name
+    argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+    if not blocked(exe, argv):
+        return
+    group = (proc / "cgroup").read_text()
+    if "/workspaceagents.slice/" not in group:
+        env = (proc / "environ").read_bytes().split(b"\0")
+        if not any(item.startswith(b"WORKSPACE_SESSION_ID=") for item in env):
+            return
+    pid = int(proc.name)
+    fd = os.pidfd_open(pid)
+    try:
+        # Recheck after opening the pidfd to cover PID reuse.
+        if (proc.stat().st_uid == os.getuid() and os.readlink(proc / "exe").split("/")[-1] == exe
+                and (proc / "cgroup").read_text() == group
+                and (proc / "cmdline").read_bytes().decode(errors="replace").split("\0") == argv):
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+            print(f"blocked {exe} pid={pid}, use Woodpecker", flush=True)
+    finally:
+        os.close(fd)
+
+
+def main():
+    # Keep processes already present when this policy was enabled.
+    existing = {p.name for p in Path("/proc").glob("[0-9]*")}
+    while True:
+        processes = {p.name: p for p in Path("/proc").glob("[0-9]*")}
+        existing.intersection_update(processes)
+        for pid in processes.keys() - existing:
+            try:
+                inspect(processes[pid])
+            except (OSError, ValueError):
+                continue
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()
