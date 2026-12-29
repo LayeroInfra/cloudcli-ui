@@ -1,5 +1,5 @@
 #!/bin/bash
-# Layero Workspace: one click → UI + SSH tunnel + build agent + status.
+# Direct HTTPS sign-in. Existing CI installations keep the Woodpecker SSH link.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SHARE="$HOME/.local/share/cloudcli-companion"
@@ -23,8 +23,6 @@ source "$ROOT/bin/lib/identity.sh"
 source "$ROOT/bin/lib/ssh-tunnel.sh"
 # shellcheck source=lib/auth-login.sh
 source "$ROOT/bin/lib/auth-login.sh"
-# shellcheck source=lib/trust-cert.sh
-source "$ROOT/bin/lib/trust-cert.sh"
 
 mkdir -p "$LOG_DIR" "$HOME/.local/bin" "$HOME/.config/layero-workspace"
 if ! IFS= read -r -t 10 cached_token; then
@@ -35,14 +33,19 @@ fi
 load_session() {
   OWNER="$(identity_owner)"
   WORKSPACE_HOST="$(identity_workspace_host)"
-  GATEWAY="$(identity_get gatewayUrl)"
-  UI_URL="$(identity_get uiUrl)"
-  UI_URL="${UI_URL:-https://127.0.0.1:19443}"
+  [[ "$WORKSPACE_HOST" =~ ^[a-z0-9][a-z0-9-]*[.]workspace[.]layero[.]app$ ]] || return 1
+  GATEWAY="https://${WORKSPACE_HOST}:9443"
+  UI_URL="$GATEWAY"
   CHECKOUT="$(identity_get checkout)"
 }
 
 STATUS_PORT="${WORKSPACE_STATUS_PORT:-19100}"
 
+has_ci_runtime() {
+  [ -s "$ROOT/agent/agent.secret" ] && [ -s "$ROOT/secrets/ssh/id_ed25519" ] && [ -x "$ROOT/bin/woodpecker-agent" ]
+}
+
+if has_ci_runtime; then
 # Portable launchd plist (no hardcoded username)
 PLIST_DST="$HOME/Library/LaunchAgents/ai.layero.cloudcli-build-agent.plist"
 cat >"$PLIST_DST" <<EOF
@@ -75,29 +78,19 @@ cat >"$PLIST_DST" <<EOF
 </plist>
 EOF
 
-start_ui_tunnel() {
-  if ! "$ROOT/bin/start-tunnel.sh"; then
-    _alert "Не удалось поднять туннель к ${WORKSPACE_HOST}. Проверьте DNS и логи: ${LOG_DIR}/tunnel.log"
+fi
+
+check_gateway() {
+  if ! curl --noproxy '*' -fsS --max-time 12 -o /dev/null "${UI_URL}/api/auth/status"; then
+    _alert "Проверьте сеть и сертификат ${WORKSPACE_HOST}. Вход по незащищённому соединению запрещён."
     return 1
   fi
-
-  local attempt
-  for ((attempt = 0; attempt < 15; attempt++)); do
-    if curl --noproxy '*' -fsk -m2 -o /dev/null "${UI_URL}/api/auth/status"; then
-      trust_workspace_cert || true
-      return 0
-    fi
-    sleep 0.5
-  done
-
-  _alert "UI на localhost не ответил. Туннель поднят, но :19443 молчит — см. ${LOG_DIR}/tunnel.log"
-  return 1
 }
 
 token=""
 if [ -n "$cached_token" ] && require_identity; then
   load_session
-  start_ui_tunnel
+  check_gateway
   if token="$(companion_refresh_session "$cached_token" "$UI_URL")"; then
     :
   elif [ "$?" -eq 2 ]; then
@@ -112,7 +105,7 @@ unset cached_token
 if [ -z "$token" ]; then
   prompt_signin || exit 0
   load_session
-  start_ui_tunnel
+  check_gateway
   for ((attempt = 1; attempt <= 3; attempt++)); do
     if token="$(companion_ui_login "$OWNER" "$COMPANION_LOGIN_PASSWORD" "$UI_URL")"; then
       break
@@ -130,7 +123,7 @@ if [ -z "$token" ]; then
     COMPANION_LOGIN_PASSWORD=""
     prompt_signin "Неверное имя пользователя или пароль. Попробуйте ещё раз." || exit 0
     load_session
-    start_ui_tunnel
+    check_gateway
   done
 fi
 unset COMPANION_LOGIN_PASSWORD
@@ -143,14 +136,18 @@ if ! IFS= read -r -t 45 browser_status || [ "$browser_status" != ready ]; then
   exit 1
 fi
 
+# SSH is retained only for an already provisioned Woodpecker worker and the legacy stage.
+if has_ci_runtime && "$ROOT/bin/start-tunnel.sh"; then
 "$ROOT/bin/status-server.sh" || true
 # Dev-server ports for the Browser panel; a failure only loses the preview.
-"$ROOT/bin/start-preview-tunnel.sh" || true
+[ ! -f "$LOG_DIR/legacy-preview" ] || "$ROOT/bin/start-preview-tunnel.sh" || true
 agent_service="gui/$(id -u)/ai.layero.cloudcli-build-agent"
 launchctl bootout "$agent_service" 2>/dev/null || true
 launchctl bootstrap "${agent_service%/*}" "$PLIST_DST" 2>/dev/null || launchctl load "$PLIST_DST" 2>/dev/null || true
 if ! launchctl kickstart -k "$agent_service" 2>/dev/null; then
   nohup "$HOME/.local/bin/cloudcli-build-agent" >>"$LOG_DIR/agent.log" 2>&1 &
+fi
+
 fi
 
 echo "Layero Workspace"
@@ -200,5 +197,9 @@ while true; do
   idle_pid=$!
   wait "$idle_pid" || true
   idle_pid=""
-  monitor_tunnels
+  if has_ci_runtime; then
+    monitor_tunnels
+  else
+    rm -f "$LOG_DIR/reconnect"
+  fi
 done

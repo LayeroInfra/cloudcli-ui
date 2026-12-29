@@ -5,9 +5,11 @@ import WebKit
 final class WorkspaceModes: NSObject, WKScriptMessageHandler {
   weak var webView: WKWebView?
   private let key: String
+  private let gateway: URL
   private let allowed = ["default", "acceptEdits", "auto", "bypassPermissions", "plan"]
 
   init(identity: WorkspaceIdentity) {
+    gateway = URL(string: identity.origin)!
     key = "workspace.modes.\(identity.workspaceHost)/\(identity.owner)"
   }
 
@@ -17,7 +19,7 @@ final class WorkspaceModes: NSObject, WKScriptMessageHandler {
     controller.add(self, name: "workspaceMode")
     controller.addUserScript(WKUserScript(source: """
       (() => {
-        if (location.origin !== 'https://127.0.0.1:19443' || window.opener) return;
+        if (location.origin !== '\(gateway.absoluteString)' || window.opener) return;
         for (const [k,v] of Object.entries(\(json))) {
           if (localStorage.getItem(k) === null) localStorage.setItem(k,v);
         }
@@ -35,7 +37,7 @@ final class WorkspaceModes: NSObject, WKScriptMessageHandler {
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     let origin = message.frameInfo.securityOrigin
     guard message.webView === webView, message.frameInfo.isMainFrame,
-          origin.protocol == "https", origin.host == "127.0.0.1", origin.port == 19443,
+          origin.protocol == "https", origin.host == gateway.host, origin.port == gateway.port,
           let pair = message.body as? [String], pair.count == 2, allowed.contains(pair[1]),
           pair[0].range(of: #"^permissionMode-[a-zA-Z0-9._:-]{1,180}$"#, options: .regularExpression) != nil
     else { return }

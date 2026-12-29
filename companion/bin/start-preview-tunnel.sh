@@ -31,6 +31,10 @@ if [ -f "$PID_FILE" ]; then
   rm -f "$PID_FILE"
 fi
 
+if [[ "${1:-}" = --stop ]]; then
+  rm -f "$STATUS_FILE"
+  exit 0
+fi
 forwards=()
 statuses=()
 for pair in "${PREVIEW_PORTS[@]}"; do

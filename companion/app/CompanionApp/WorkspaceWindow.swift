@@ -31,7 +31,7 @@ final class WorkspaceWindow: NSWindow {
     let pending = FileManager.default.fileExists(atPath: stateDirectory.appendingPathComponent("reconnect").path)
     let retrying = FileManager.default.fileExists(atPath: stateDirectory.appendingPathComponent("reconnecting").path)
     reconnect.isEnabled = !pending
-    reconnect.title = pending ? "Подключаем…" : retrying ? "Повторить сейчас" : "Переподключить"
+    reconnect.title = pending ? "Подключаем…" : retrying ? "Повторить сейчас" : "Связь с CI"
   }
 
   func showStageButton(target: AnyObject, action: Selector) {
@@ -44,7 +44,7 @@ final class WorkspaceWindow: NSWindow {
     reconnect.bezelStyle = .inline
     reconnect.target = self
     reconnect.action = #selector(requestReconnect)
-    reconnect.toolTip = "Заново открыть SSH-соединение без перезапуска приложения"
+    reconnect.toolTip = "Переподключить сборки и стенд"
     updateConnection()
     connectionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       self?.updateConnection()

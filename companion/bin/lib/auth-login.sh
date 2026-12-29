@@ -1,5 +1,5 @@
 #!/bin/bash
-# Authenticate through the workspace tunnel. Return the token on stdout.
+# Authenticate over verified HTTPS. Return the token on stdout.
 # shellcheck shell=bash
 
 companion_ui_login() {
@@ -9,7 +9,7 @@ companion_ui_login() {
   response="$(
     printf '%s' "$password" |
       python3 -c 'import json, sys; print(json.dumps({"username": sys.argv[1], "password": sys.stdin.read()}))' "$username" |
-      curl --noproxy '*' -sk --max-time 15 --write-out '\n%{http_code}' \
+      curl --noproxy '*' -sS --max-time 15 --write-out '\n%{http_code}' \
         -H 'Content-Type: application/json' --data-binary @- "${ui_url}/api/auth/login"
   )" || return 1
   _companion_extract_token "$response"
@@ -20,7 +20,7 @@ companion_refresh_session() {
   [[ "$token" =~ ^[A-Za-z0-9._~-]+$ ]] || return 2
   response="$(
     printf 'Authorization: Bearer %s\n' "$token" |
-      curl --noproxy '*' -sk --max-time 15 --write-out '\n%{http_code}' \
+      curl --noproxy '*' -sS --max-time 15 --write-out '\n%{http_code}' \
         -X POST -H @- "${ui_url}/api/auth/refresh"
   )" || return 1
   _companion_extract_token "$response"

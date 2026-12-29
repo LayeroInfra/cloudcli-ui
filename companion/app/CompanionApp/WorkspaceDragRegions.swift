@@ -2,6 +2,7 @@ import WebKit
 
 final class WorkspaceDragRegions: NSObject, WKScriptMessageHandler {
   private(set) var rectangles: [CGRect] = []
+  var onAddFolder: (() -> Void)?
   var onSwitchWorkspace: (() -> Void)?
   /// Popups opened from the workspace share its content controller; only the
   /// workspace page itself may move the title bar or switch workspaces.
@@ -9,6 +10,10 @@ final class WorkspaceDragRegions: NSObject, WKScriptMessageHandler {
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.frameInfo.isMainFrame, message.webView === webView else { return }
+    if (message.body as? String) == "addFolder" {
+      onAddFolder?()
+      return
+    }
     if (message.body as? String) == "switch" {
       onSwitchWorkspace?()
       return

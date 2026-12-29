@@ -9,9 +9,7 @@
 	}
 }
 
-:9443 {
-	bind 0.0.0.0
-	tls @HOME@/.config/workspace-gateway/certs/cert.pem @HOME@/.config/workspace-gateway/certs/key.pem
+(workspace_routes) {
 	header {
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
@@ -20,6 +18,14 @@
 	}
 	request_body {
 		max_size 2MB
+	}
+
+	# A development cookie must not switch an already paired device to stage.
+	@devices path /ws/node /api/workspace/devices /api/workspace/devices/*
+	handle @devices {
+		reverse_proxy 127.0.0.1:3002 {
+			stream_close_delay 5m
+		}
 	}
 
 	# The stage (infra/vm/bin/workspace-stage) shares this address: a cookie
@@ -57,3 +63,13 @@
 		}
 	}
 }
+
+# Keep the old loopback certificate for SSH clients without a domain SNI.
+:9443 {
+	bind 0.0.0.0
+	tls @HOME@/.config/workspace-gateway/certs/cert.pem @HOME@/.config/workspace-gateway/certs/key.pem
+	import workspace_routes
+}
+
+# Optional domain certificate provisioned by install-workspace-tls.
+import @HOME@/.config/workspace-gateway/sites/*.caddy

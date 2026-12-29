@@ -2023,3 +2023,33 @@ export type AgentProjectInstructionFile = {
   name: string;
   exists: boolean;
 };
+
+//----------------- WORKSPACE DEVICE EXECUTION ------------
+/** An operation is scoped to the Mac folder chosen by its owner. Only the server assigns actor and run identifiers. */
+export type DeviceOperation = {
+  op: string;
+  args: Record<string, unknown>;
+};
+
+/** Durable conversation entry for one device folder. A running turn is never automatically replayed after a restart. */
+export type DeviceTurn = {
+  id: string;
+  root: string;
+  provider: 'claude' | 'codex' | 'antigravity';
+  prompt: string;
+  state: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled';
+  created: number;
+  answer: string;
+  steps: string[];
+};
+
+/** A provider may invoke tools only on the already selected device. The relay carries native Codex frames for this turn alone. */
+export type DeviceRun = {
+  turn: DeviceTurn;
+  history: string;
+  signal: AbortSignal;
+  invoke: (operation: DeviceOperation) => Promise<unknown>;
+  progress: (text: string) => void;
+  relay: (receive: (data: string) => void) => (data: string) => void;
+};
+// ---------------------------

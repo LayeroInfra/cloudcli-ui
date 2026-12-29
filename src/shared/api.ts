@@ -1,3 +1,4 @@
+import type { MacRequest, MacTurn, WorkspaceDevice } from '@/shared/types';
 import {
   expireAuthSession,
   getStoredAuthToken,
@@ -198,7 +199,23 @@ const pluginAssetPath = (pluginName: string, assetFile: string) =>
 // Every `/api/...` path the frontend talks to is declared here; components
 // import a named method instead of assembling URLs of their own.
 
+const deviceUrl = (id: string) => '/api/workspace/devices/' + encodeURIComponent(id);
+
+async function finishDeviceAction(response: Response) {
+  if (!response.ok) await readApiJson(response);
+}
+
 export const api = {
+  devices: {
+    list: () => get('/api/workspace/devices').then(readApiJson<WorkspaceDevice[]>),
+    revoke: (id: string) => del(deviceUrl(id)).then(finishDeviceAction),
+    turns: (id: string, root: string) => get(deviceUrl(id) + '/turns' + query({ root })).then(readApiJson<MacTurn[]>),
+    submit: (id: string, root: string, provider: MacTurn['provider'], prompt: string) =>
+      post(deviceUrl(id) + '/turns', { root, provider, prompt }).then(readApiJson<MacTurn>),
+    cancel: (id: string, turn: string) => del(deviceUrl(id) + '/turns/' + encodeURIComponent(turn)).then(finishDeviceAction),
+    bind: (id: string, root: string): MacRequest => <T>(op: string, args = {}, signal?: AbortSignal) =>
+      post(deviceUrl(id) + '/request', { op, root, args }, { signal }).then(readApiJson<T>),
+  },
   // Server liveness and, on the Workspace stage, which branch build it runs (no token required).
   health: () => fetch('/health'),
 

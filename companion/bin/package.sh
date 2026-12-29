@@ -22,7 +22,7 @@ mkdir -p "$STAGE"
 # share tree + a double-clickable app that points at it after first run of install.
 rsync -a --delete \
   --exclude '.git/' \
-  --exclude 'dist/' \
+  --exclude 'dist/' --exclude 'node_modules/' \
   --exclude 'secrets/' \
   --exclude 'agent/' \
   --exclude '/bin/woodpecker-agent' \
@@ -38,6 +38,8 @@ done
 # Real Cocoa .app (Dock while running; Quit → stop-workspace)
 mkdir -p "$STAGE/Layero Workspace.app/Contents/MacOS" "$STAGE/Layero Workspace.app/Contents/Resources"
 cp "$ROOT/app/Companion.app/Contents/Info.plist" "$STAGE/Layero Workspace.app/Contents/Info.plist"
+npm ci --prefix "$STAGE/cloudcli-companion/bin/device" --no-audit --no-fund --ignore-scripts
+chmod +x "$STAGE/cloudcli-companion/bin/device/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper"
 if [ -f "$ROOT/app/Companion.app/Contents/Resources/AppIcon.icns" ]; then
   cp "$ROOT/app/Companion.app/Contents/Resources/AppIcon.icns" \
     "$STAGE/Layero Workspace.app/Contents/Resources/AppIcon.icns"
@@ -52,8 +54,9 @@ Layero Workspace
 1. Откройте «Layero Workspace.app» (при первом запуске macOS спросит про безопасность — ПКМ → Открыть).
 2. Иконка остаётся в Dock, пока приложение работает.
 3. В окне Layero укажите адрес пространства, username и пароль.
-4. Откроется UI на localhost; туннель и build-агент поднимутся сами.
-5. Quit (Cmd+Q) останавливает все процессы workspace.
+4. Откроется Workspace по HTTPS. Для проекта выберите «Этот Mac» → «Подключить папку».
+5. Для режима Docker запустите Docker Desktop и выберите «Этот Mac» → «Подготовить Docker».
+6. Quit (Cmd+Q) останавливает все процессы workspace.
 
 Аккаунт на сервере создаёт оператор:
   workspace-add-user <username> <password>

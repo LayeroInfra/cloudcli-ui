@@ -67,9 +67,9 @@ identity = {
     "workspaceHost": host,
     "owner": owner,
     "sshUser": ssh_user,
-    "gatewayUrl": f"https://{host}",
+    "gatewayUrl": f"https://{host}:9443",
     "checkout": checkout,
-    "uiUrl": "https://127.0.0.1:19443",
+    "uiUrl": f"https://{host}:9443",
 }
 with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as staged:
     try:
@@ -137,7 +137,7 @@ prompt_signin() {
     return 1
   fi
 
-  checkout="$(_prompt_checkout "$checkout")" || return 1
+  if [ -f "$root/agent/agent.secret" ]; then checkout="$(_prompt_checkout "$checkout")" || return 1; fi
   ssh_user="$(identity_ssh_user "$workspace_host")"
   _write_identity "$workspace_host" "$owner" "$checkout" "${ssh_user:-${WORKSPACE_SSH_USER:-$owner}}" || return 1
   COMPANION_LOGIN_PASSWORD="$password"
