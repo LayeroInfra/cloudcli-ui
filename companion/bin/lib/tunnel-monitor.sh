@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # One monitor per launcher. Never restart the application or its build agent.
 ui_responds() {
-  # An HTTP error still means SSH is healthy. Do not churn SSH during a deploy.
-  curl --noproxy '*' -sk --max-time 3 -o /dev/null "${UI_URL}/api/auth/status"
+  # This is the legacy SSH health probe, not the public user login.
+  curl --noproxy '*' -sk --max-time 3 -o /dev/null "https://127.0.0.1:19443/api/auth/status"
 }
 
 monitor_tunnels() {
@@ -34,6 +34,7 @@ monitor_tunnels() {
     retry_after=0
     rm -f "$LOG_DIR/reconnecting"
   fi
+  [ -f "$LOG_DIR/legacy-preview" ] || return 0
   pid="$(cat "$LOG_DIR/preview-tunnel.pid" 2>/dev/null || true)"
   if "$manual" || { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; }; then
     "$ROOT/bin/start-preview-tunnel.sh" || true

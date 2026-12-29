@@ -6,6 +6,12 @@ import Security
 struct WorkspaceIdentity: Codable, Equatable {
   let workspaceHost: String
   let owner: String
+
+  var origin: String {
+    guard workspaceHost.range(of: #"^[a-z0-9][a-z0-9-]*[.]workspace[.]layero[.]app$"#, options: .regularExpression) != nil
+    else { return "https://127.0.0.1:19443" }
+    return "https://\(workspaceHost):9443"
+  }
 }
 
 struct SessionCache {

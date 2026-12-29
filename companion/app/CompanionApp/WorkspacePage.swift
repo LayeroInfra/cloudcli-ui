@@ -6,7 +6,8 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
   let contentView: WorkspaceContentView
   private let preview: WorkspacePreview
   let dragRegions = WorkspaceDragRegions()
-  private let url = URL(string: "https://127.0.0.1:19443/")!
+  private let url: URL
+  let origin: String
   private var completion: ((Bool) -> Void)?
 
   private let modes: WorkspaceModes?
@@ -15,6 +16,9 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
 
   init(token: String, identity: WorkspaceIdentity?, completion: @escaping (Bool) -> Void) {
     self.completion = completion
+    let origin = identity?.origin ?? "https://127.0.0.1:19443"
+    self.origin = origin
+    url = URL(string: origin + "/")!
     modes = identity.map(WorkspaceModes.init)
     routeKey = identity.map { "workspace.last-session.\($0.workspaceHost)/\($0.owner)" }
     preview = WorkspacePreview(origin: url)
@@ -26,7 +30,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     let encodedToken = String(decoding: try! JSONEncoder().encode(token), as: UTF8.self)
     config.userContentController.addUserScript(WKUserScript(
       source: """
-        if (location.origin === 'https://127.0.0.1:19443') {
+        if (location.origin === '\(origin)') {
           localStorage.setItem('auth-token', \(encodedToken));
           try {
             const panels = JSON.parse(localStorage.getItem('workspace-panels-open') || '{}');
@@ -40,7 +44,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     ))
     config.userContentController.add(dragRegions, contentWorld: .defaultClient, name: "workspaceDragRegions")
     config.userContentController.add(preview, contentWorld: .defaultClient, name: "workspacePreviewLayout")
-    config.userContentController.addUserScript(Self.windowIntegration)
+    config.userContentController.addUserScript(Self.windowIntegration(origin))
     modes?.install(in: config.userContentController)
     webView = WKWebView(frame: .zero, configuration: config)
     contentView = WorkspaceContentView(workspace: webView)
@@ -148,10 +152,14 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     finish(false)
   }
 
-  private static let windowIntegration = WKUserScript(
+  private static func windowIntegration(_ origin: String) -> WKUserScript { WKUserScript(
     source: """
       // Popups the workspace opens share this configuration; leave them alone.
-      if (location.origin === 'https://127.0.0.1:19443' && !window.opener) {
+      if (location.origin === '\(origin)' && !window.opener) {
+      document.documentElement.dataset.workspaceCompanion = '1';
+      document.addEventListener('click', event => {
+        if (event.isTrusted && event.target.closest?.('[data-device-add]')) window.webkit.messageHandlers.workspaceDragRegions.postMessage('addFolder');
+      }, true);
       document.documentElement.setAttribute('autocorrect', 'off');
       document.documentElement.spellcheck = false;
       document.addEventListener('focusin', ({target}) => {
@@ -176,7 +184,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     injectionTime: .atDocumentEnd,
     forMainFrameOnly: true,
     in: .defaultClient
-  )
+  ) }
 
   private static let profileAndStartupScript = """
     (() => {
@@ -233,7 +241,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate {
     scripts.removeAllUserScripts()
     scripts.removeScriptMessageHandler(forName: "workspaceMode")
     modes?.install(in: scripts)
-    scripts.addUserScript(Self.windowIntegration)
+    scripts.addUserScript(Self.windowIntegration(origin))
     completion(loaded)
   }
 }

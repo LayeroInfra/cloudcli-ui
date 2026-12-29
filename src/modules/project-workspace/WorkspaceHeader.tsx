@@ -1,4 +1,4 @@
-import { Activity, Brain, FolderTree, Globe, Hammer, SquareTerminal, type LucideIcon } from 'lucide-react';
+import { Activity, Brain, FolderTree, Globe, Hammer, Laptop, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { Project, ProjectSession } from '@/shared/types';
@@ -121,6 +121,9 @@ export default function WorkspaceHeader({
             onClick={background.onToggle}
             badge={background.runningCount}
           />
+          <a href="/devices" title="Устройства" aria-label="Устройства" className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground">
+            <Laptop className="h-4 w-4" />
+          </a>
           <PanelButton
             icon={Hammer}
             label={t('workspace.builds.title', { defaultValue: 'Builds' })}

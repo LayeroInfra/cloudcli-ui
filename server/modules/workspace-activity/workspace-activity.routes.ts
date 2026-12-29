@@ -23,14 +23,16 @@ function isDirectLocalRequest(request: Request): boolean {
  * authentication: the deploy on the VM has no user token. It answers only
  * direct local requests and returns counts and session ids, nothing more.
  */
-export function createWorkspaceActivityRouter(read = readWorkspaceActivity) {
+export function createWorkspaceActivityRouter(read = readWorkspaceActivity, deviceTurns: () => { sessionId: string; provider: string; startedAt: string }[] = () => []) {
   const router = express.Router();
   router.get('/activity', (req: Request, res: Response) => {
     if (!isDirectLocalRequest(req)) {
       res.status(404).end();
       return;
     }
-    res.json(read());
+    const state = read();
+    const activeRuns = [...state.activeRuns, ...deviceTurns()];
+    res.json({ ...state, activeRuns, quiet: state.quiet && activeRuns.length === 0 });
   });
   return router;
 }

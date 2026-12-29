@@ -16,7 +16,7 @@ fi
 
 require_identity
 OWNER="$(identity_owner)"
-GATEWAY="$(identity_get gatewayUrl)"
+GATEWAY="https://$(identity_workspace_host):9443"
 CHECKOUT="$(identity_get checkout)"
 
 export OWNER GATEWAY CHECKOUT PORT LOG_DIR

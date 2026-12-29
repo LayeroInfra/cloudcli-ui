@@ -60,7 +60,8 @@ import { createWorkspaceAccessGuard, createWorkspaceAccessRouter } from './modul
 import { startTranscriptVault, stopTranscriptVault } from './modules/workspace-vault/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
-import { initializeDatabase, sessionsDb } from './modules/database/index.js';
+import { DeviceService, createDeviceRouter, runDeviceTurn } from './modules/workspace-devices/index.js';
+import { appConfigDb, userDb, initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
 
 const __dirname = getModuleDirectory(import.meta.url);
@@ -165,7 +166,12 @@ const agentRoutes = createAgentModule({
 // (agents, workflows, backgrounded commands) is still reporting through it.
 chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
 
+// A stage or unauthenticated single-user deployment must never claim a production device.
+const devices = IS_PLATFORM || process.env.WORKSPACE_STAGE_REF ? undefined :
+    new DeviceService(appConfigDb, runDeviceTurn, (id) => Boolean(userDb.getUserById(id)));
+
 createWebSocketServer(server, {
+    devices,
     verifyClient: {
         isPlatform: IS_PLATFORM,
         authenticateWebSocket,
@@ -232,13 +238,17 @@ app.get('/health', (req, res) => {
 
 // Whether an agent is mid-turn, for workspace-promote-release before it
 // restarts the server; direct local requests only (not through the gateway).
-app.use('/internal/workspace', createWorkspaceActivityRouter());
+app.use('/internal/workspace', createWorkspaceActivityRouter(undefined, () => devices?.activity() ?? []));
 
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);
 
 // Authentication routes (public)
 app.use('/api/auth', parsePublicBody, authRoutes);
+
+if (devices) {
+    app.use('/api/workspace/devices', authenticateToken, express.json({ limit: '1mb' }), createDeviceRouter(devices));
+}
 
 // File Tree API Routes (protected)
 app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);

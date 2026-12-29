@@ -2197,3 +2197,18 @@ export type AgentProjectInstructionFile = {
   name: string;
   exists: boolean;
 };
+
+//----------------- COMPANION DEVICES ------------
+/** An opaque project grant made with the native folder picker. Paths stay on the Mac. */
+export type DeviceFolder = { id: string; name: string; mode: 'docker' | 'native' };
+/** A signed-in user's Mac, with the most recently confirmed grants available while it sleeps. */
+export type WorkspaceDevice = { id: string; name: string; roots: DeviceFolder[]; online: boolean; lastSeen: number; active: number };
+/** One agent turn in the shared history of a particular Mac folder. */
+export type MacTurn = {
+  id: string; root: string; provider: 'claude' | 'codex' | 'antigravity'; created: number;
+  prompt: string; answer: string; steps: string[]; state: 'done' | 'waiting' | 'running' | 'cancelled' | 'failed';
+};
+/** Bound HTTP client for the exact device and folder selected in the Workspace panel. */
+export type MacRequest = <T>(op: string, args?: Record<string, unknown>, signal?: AbortSignal) => Promise<T>;
+/** Props scoped to an active folder. A change of grant remounts every panel, including terminal and editor. */
+export type DevicePanelProps = { request: MacRequest; report: (error: unknown) => void };

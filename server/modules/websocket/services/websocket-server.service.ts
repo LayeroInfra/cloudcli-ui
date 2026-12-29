@@ -10,6 +10,10 @@ import { handleDesktopNotificationsConnection } from '@/modules/notifications/in
 import type { AuthenticatedWebSocketRequest } from '@/shared/types.js';
 
 type WebSocketServerDependencies = {
+  devices?: {
+    authenticate: (header?: string) => unknown;
+    connect: (socket: WebSocket, header?: string) => void;
+  };
   verifyClient: Parameters<typeof verifyWebSocketClient>[1];
   chat: Parameters<typeof handleChatConnection>[2];
   shell: Parameters<typeof handleShellConnection>[1];
@@ -88,7 +92,13 @@ export function createWebSocketServer(
     server,
     verifyClient: ((
       info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0]
-    ) => verifyWebSocketClient(info, dependencies.verifyClient)),
+    ) => {
+      const { url, headers } = info.req;
+      if (url === '/ws/node') {
+        return !headers.origin && !!dependencies.devices?.authenticate(headers.authorization);
+      }
+      return verifyWebSocketClient(info, dependencies.verifyClient);
+    }),
   });
 
   wss.on('connection', (ws, request) => {
@@ -97,6 +107,11 @@ export function createWebSocketServer(
     const incomingRequest = request as AuthenticatedWebSocketRequest;
     const url = incomingRequest.url ?? '/';
     const pathname = new URL(url, 'http://localhost').pathname;
+
+    if (url === '/ws/node') {
+      dependencies.devices?.connect(ws, request.headers.authorization);
+      return;
+    }
 
     if (pathname === '/shell') {
       handleShellConnection(ws, dependencies.shell, incomingRequest);

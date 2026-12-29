@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Route, Routes } from 'react-router-dom';
 import { I18nextProvider } from 'react-i18next';
 
@@ -10,6 +11,8 @@ import { PluginsProvider } from '@/modules/plugins';
 import { ProjectWorkspaceRoute } from '@/modules/project-workspace';
 import { i18n } from '@/modules/i18n';
 import { WorkspaceStageBanner } from '@/modules/workspace-stage';
+
+const DeviceWorkspace = lazy(() => import('@/modules/workspace-devices').then(m => ({ default: m.DeviceWorkspace })));
 
 const DEPLOYMENT_ASSET_DIRECTORIES = new Set(['assets', 'static', 'icons', 'images']);
 
@@ -123,6 +126,7 @@ export default function App() {
                 <ProtectedRoute>
                   <Router basename={routerBasename}>
                     <Routes>
+                      <Route path="/devices" element={<Suspense fallback={<div className="p-8">Подключаем устройства…</div>}><DeviceWorkspace /></Suspense>} />
                       <Route path="/" element={<ProjectWorkspaceRoute />} />
                       <Route path="/session/:sessionId" element={<ProjectWorkspaceRoute />} />
                     </Routes>

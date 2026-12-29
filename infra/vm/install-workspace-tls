@@ -1,0 +1,28 @@
+#!/bin/bash
+# Certbot deploy hook. Root reads the certificate. Only the Workspace user
+# writes to the user-owned Caddy tree and validates its configuration.
+set -euo pipefail
+domain="${WORKSPACE_TLS_DOMAIN:-dreamteam.workspace.layero.app}"
+account="${WORKSPACE_TLS_USER:-layerodev}"
+[[ "$domain" =~ ^[a-z0-9-]+\.workspace\.layero\.app$ ]] || exit 2
+lineage="/etc/letsencrypt/live/$domain"
+[[ "${RENEWED_LINEAGE:-$lineage}" == "$lineage" ]] || exit 0
+openssl x509 -in "$lineage/fullchain.pem" -checkhost "$domain" -checkend 86400 -noout
+uid=$(id -u "$account")
+as_user() { runuser -u "$account" -- env XDG_RUNTIME_DIR="/run/user/$uid" bash -ceu "$1" -- "$domain" "${2:-}"; }
+as_user 'umask 077; mkdir -p "$HOME/.config/workspace-gateway/sites"'
+for name in fullchain privkey; do
+  as_user 'umask 077; cd "$HOME/.config/workspace-gateway/sites"; f=$(mktemp); cat >"$f"; mv -fT "$f" "$1.$2.pem"' "$name" <"$lineage/$name.pem"
+done
+as_user '
+  umask 077
+  cd "$HOME/.config/workspace-gateway/sites"
+  f=$(mktemp)
+  printf "%s:9443 {\n  bind 0.0.0.0\n  tls %s/%s.fullchain.pem %s/%s.privkey.pem\n  import workspace_routes\n}\n" "$1" "$PWD" "$1" "$PWD" "$1" >"$f"
+  mv -fT "$f" "$1.caddy"
+  if [[ "$2" != --prepare ]]; then
+    grep -q "^import .*sites/" ../Caddyfile
+    "$HOME/.local/bin/caddy" validate --config ../Caddyfile --adapter caddyfile
+    systemctl --user kill --kill-whom=main --signal=USR1 workspace-gateway.service
+  fi
+' "${1:-}"

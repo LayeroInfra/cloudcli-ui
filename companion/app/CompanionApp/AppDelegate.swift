@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var handoffData = Data()
   private var handoffFailed = false
   private let updates = CompanionUpdates()
+  private let devices = DeviceController()
   private let sessionCache = SessionCache()
   private var pendingToken: String?
 
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     try? FileManager.default.removeItem(at: readyFile)
 
     if let menu = NSApp.mainMenu?.items.first?.submenu { updates.install(in: menu, window: window) }
+    devices.install()
     window.title = "Layero Workspace"
     window.isReleasedWhenClosed = false
     window.center()
@@ -86,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    true
+    workspacePage == nil
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -163,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           self?.completeHandoff(loaded)
         }
         page.dragRegions.onSwitchWorkspace = { [weak self] in self?.switchWorkspace(nil) }
+        page.dragRegions.onAddFolder = { [weak self] in self?.devices.addFolder() }
         workspacePage = page
         page.load()
         return
@@ -189,10 +192,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if loaded, let page = workspacePage {
       if let token = pendingToken, let identity = currentIdentity() {
         sessionCache.store(token: token, for: identity)
+        devices.start(identity, page: page, share: shareDir)
       }
       window.dragRegions = page.dragRegions
       window.mergeTitleBarWithWorkspace()
-      window.showStageButton(target: self, action: #selector(openCurrentStage))
+      if FileManager.default.fileExists(atPath: shareDir.appendingPathComponent("agent/agent.secret").path) {
+        window.showStageButton(target: self, action: #selector(openCurrentStage))
+      }
       let available = window.screen?.visibleFrame.size ?? NSSize(width: 1120, height: 760)
       window.setContentSize(NSSize(width: min(1120, available.width), height: min(760, available.height - 30)))
       window.center()
@@ -213,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       alert.beginSheetModal(for: window)
       return
     }
-    page.webView.evaluateJavaScript("location.origin === 'https://127.0.0.1:19443' && localStorage.getItem('auth-token')") { [weak self, weak page] value, _ in
+    page.webView.evaluateJavaScript("location.origin === '\(page.origin)' && localStorage.getItem('auth-token')") { [weak self, weak page] value, _ in
       guard let page, self?.workspacePage === page, page.currentSessionID == id,
             let token = value as? String, !token.isEmpty else { return }
       BrowserWindow.openStage(for: id, workspaceToken: token)
@@ -243,12 +249,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     environment["SKIP_IDENTITY"] = "1"
     // Public update archives reuse the runtime already provisioned for this Mac.
     if !fm.fileExists(atPath: source.appendingPathComponent("agent/agent.secret").path) {
-      guard fm.isExecutableFile(atPath: startScript.path) else {
-        showMessage("Сначала установите комплект подключения вашего Workspace.")
-        return false
+      if fm.fileExists(atPath: shareDir.appendingPathComponent("agent/agent.secret").path) {
+        environment["WORKSPACE_KEEP_AGENT"] = "1"
+        environment["WORKSPACE_RUNTIME_DIR"] = shareDir.path
       }
-      environment["WORKSPACE_KEEP_AGENT"] = "1"
-      environment["WORKSPACE_RUNTIME_DIR"] = shareDir.path
     }
     proc.environment = environment
     guard runAndWait(proc) else {
@@ -321,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func stopEverything() {
     if stopping { return }
     stopping = true
+    devices.stop()
     sessionPipe?.fileHandleForReading.readabilityHandler = nil
     try? sessionReply?.close()
     sessionReply = nil

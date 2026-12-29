@@ -26,7 +26,11 @@ source "$ROOT/bin/lib/runtime-files.sh"
 RUNTIME="$(unpack_runtime "$RUNTIME_SOURCE")"
 # An unpacked archive holds the SSH key and agent secret: never leave it behind.
 [ -d "$RUNTIME_SOURCE" ] || trap 'rm -rf "$RUNTIME"' EXIT
-require_runtime_files "$RUNTIME"
+ci_runtime=0
+if [ -s "$RUNTIME/agent/agent.secret" ] || [ "$RUNTIME_SOURCE" != "$ROOT" ]; then
+  require_runtime_files "$RUNTIME"
+  ci_runtime=1
+fi
 if [ ! -s "$ROOT/app/signin/index.html" ]; then
   echo "Layero Workspace: incomplete package (missing app/signin/index.html)" >&2
   exit 1
@@ -63,16 +67,23 @@ if [ "$build_needed" = 1 ]; then
   "$ROOT/bin/build-app.sh"
 fi
 
+# Install pinned runtime packages before touching an existing, running app.
+export PATH="$HOME/.local/lib/layero-node/bin:$PATH"
+if [ ! -x "$ROOT/bin/device/node_modules/.bin/codex" ]; then
+  npm ci --prefix "$ROOT/bin/device" --no-audit --no-fund --ignore-scripts
+fi
+chmod +x "$ROOT/bin/device/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper"
 if [ "$ROOT" != "$SHARE" ]; then
   rsync -a --delete \
     --exclude '.git/' \
-    --exclude 'dist/' \
+    --exclude '/dist/' \
     --exclude 'secrets/' \
     --exclude 'agent/' \
     --exclude '/bin/woodpecker-agent' \
     --exclude '*.zip' \
     "$ROOT/" "$SHARE/"
 fi
+if [ "$ci_runtime" = 1 ]; then
 copy_runtime_files "$RUNTIME" "$SHARE"
 # Older runtimes shipped one agent.conf to every Mac, so all agents shared an id.
 # Drop it once; the agent writes its own on the next start.
@@ -80,6 +91,7 @@ if [ -f "$SHARE/agent/agent.conf" ] && [ ! -f "$SHARE/agent/.own-agent-conf" ]; 
   rm -f "$SHARE/agent/agent.conf"
 fi
 touch "$SHARE/agent/.own-agent-conf"
+fi
 # Packages built from this install carry the pins and the download helper too.
 install -m 644 "$VERSIONS" "$SHARE/versions.env"
 install -m 644 "$FETCH_LIB" "$SHARE/bin/lib/fetch.sh"
@@ -94,7 +106,7 @@ if [ "${SKIP_IDENTITY:-1}" != "1" ]; then
   # shellcheck source=lib/ssh-tunnel.sh
   source "$SHARE/bin/lib/ssh-tunnel.sh"
   prompt_signin || exit 0
-  ensure_companion_ssh "$SHARE" "$(identity_workspace_host)"
+  [ "$ci_runtime" = 0 ] || ensure_companion_ssh "$SHARE" "$(identity_workspace_host)"
 fi
 
 install -m 755 "$SHARE/bin/cloudcli-build-agent" "$HOME/.local/bin/cloudcli-build-agent"
@@ -119,7 +131,7 @@ if [ "${WORKSPACE_KEEP_AGENT:-0}" != 1 ]; then
 fi
 
 # An old Workspace LaunchAgent may be occupying 8080 with the Vite target.
-python3 "$SHARE/bin/lib/migrate-preview-forward.py" "$SHARE/secrets/ssh/users" || true
+[ "$ci_runtime" = 0 ] || python3 "$SHARE/bin/lib/migrate-preview-forward.py" "$SHARE/secrets/ssh/users" || true
 
 echo "Installed Layero Workspace"
 echo "  app:     $APP_DST"

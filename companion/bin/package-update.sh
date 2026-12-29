@@ -19,6 +19,8 @@ install -m 644 "$ROOT/app/Companion.app/Contents/Resources/AppIcon.icns" "$app/C
 # Select repository-managed scripts only. Never copy an installed share directory.
 git -C "$REPO" archive HEAD companion/bin companion/app/signin | tar -xf - -C "$tmp"
 mv "$tmp/companion/bin" "$share/bin"
+npm ci --prefix "$share/bin/device" --no-audit --no-fund --ignore-scripts
+chmod +x "$share/bin/device/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper"
 mkdir -p "$share/app"
 mv "$tmp/companion/app/signin" "$share/app/signin"
 ditto "$app" "$share/app/Companion.app"
