@@ -23,6 +23,24 @@ as_user '
   if [[ "$2" != --prepare ]]; then
     grep -q "^import .*sites/" ../Caddyfile
     "$HOME/.local/bin/caddy" validate --config ../Caddyfile --adapter caddyfile
-    systemctl --user kill --kill-whom=main --signal=USR1 workspace-gateway.service
+    # Caddy 2.10.2 reports SIGUSR1 as "not implemented". The admin API
+    # stays disabled. Restart only the proxy and verify the actual SNI leaf.
+    expected=$(openssl x509 -in "$1.fullchain.pem" -noout -fingerprint -sha256)
+    current_leaf() {
+      timeout 4 openssl s_client -connect 127.0.0.1:9443 -servername "$1" </dev/null 2>/dev/null |
+        openssl x509 -noout -fingerprint -sha256 2>/dev/null
+    }
+    if [[ "$(current_leaf "$1" || true)" != "$expected" ]]; then
+      systemctl --user restart workspace-gateway.service
+    fi
+    for attempt in {1..10}; do
+      if [[ "$(current_leaf "$1" || true)" == "$expected" ]] &&
+         curl --noproxy "*" -sS -m 4 --resolve "$1:9443:127.0.0.1" -o /dev/null "https://$1:9443/health"; then
+        exit 0
+      fi
+      sleep 1
+    done
+    echo "Gateway is not serving the renewed certificate for $1" >&2
+    exit 1
   fi
 ' "${1:-}"
