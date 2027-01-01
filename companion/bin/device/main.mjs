@@ -79,7 +79,7 @@ async function control(message) {
     await device?.remove(message.id);
     list();
   } else if (message.action === 'pause') {
-    for (const entry of device?.roots.values() ?? []) entry.browser.take('private');
+    device?.pauseBrowsers();
   } else if (message.action === 'disconnect') {
     device?.send({ type: 'forget' });
     // Queue the revocation before shutting down the local executor.

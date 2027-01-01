@@ -36,7 +36,7 @@ function ProjectWorkspaceRouteContent() {
 
   return (
     <ProjectsStateProvider
-      sessionId={sessionId}
+      sessionId={sessionId?.startsWith('mac-') ? undefined : sessionId}
       navigate={navigate}
       subscribe={subscribe}
       isMobile={isMobile}

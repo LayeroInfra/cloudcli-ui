@@ -72,12 +72,13 @@ export async function runCodexDevice(run: DeviceRun, cwd: string, env: NodeJS.Pr
     const target = await run.invoke({ op: 'codex', args: {} }) as { cwd: string; mode: string };
     await rpc.call('environment/add', { environmentId: 'mac', execServerUrl: 'ws://127.0.0.1:' + port,
       authBearerToken: credential, connectTimeoutMs: 30000 });
-    const result = await rpc.call('thread/start', {
+    const result = await rpc.call(run.resume ? 'thread/resume' : 'thread/start', {
       cwd, environments: [{ environmentId: 'mac', cwd: target.cwd }], approvalPolicy: 'never', sandbox: 'workspace-write',
-      ephemeral: true, dynamicTools: deviceTools.filter(t => ['mac_browser','mac_start','mac_services','mac_logs','mac_stop','mac_restart'].includes(t.name))
-        .map(t => ({ ...t, type: 'function' })),
+       ... (run.resume ? { threadId: run.resume } : { ephemeral: !run.turn.session, dynamicTools: deviceTools.filter(t => ['mac_browser','mac_start','mac_services','mac_logs','mac_stop','mac_restart'].includes(t.name))
+        .map(t => ({ ...t, type: 'function' })) }),
     });
     const threadId = (result.thread as { id: string }).id;
+    run.remember?.(threadId);
     await rpc.call('turn/start', {
       threadId, input: [{ type: 'text', text: prompt }],
       ...(target.mode === 'docker' && { sandboxPolicy: { type: 'externalSandbox', networkAccess: 'enabled' } }),

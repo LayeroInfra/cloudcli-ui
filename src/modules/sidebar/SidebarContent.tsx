@@ -1,7 +1,8 @@
 import type { TFunction } from 'i18next';
-
 import { SquarePen } from 'lucide-react';
+import { useInRouterContext } from 'react-router-dom';
 
+import { DeviceTree } from '@/modules/workspace-devices';
 import { ScrollArea } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 import type { Project, SidebarProjectListProps, SettingsMainTab } from '@/shared/types';
@@ -68,6 +69,7 @@ export default function SidebarContent({
   t,
 }: SidebarContentProps) {
   const isRenamingOnMobile = isMobile && projectListProps.activeRename !== null;
+  const routed = useInRouterContext();
   const isCompact = useCompactSidebar();
   // "New chat" opens in the project in view, else the one worked in last.
   const newChatProject = projectListProps.selectedProject ?? pickLastActiveProject(projects);
@@ -89,7 +91,7 @@ export default function SidebarContent({
         t={t}
       />
 
-      {newChatProject && (
+      {newChatProject && !window.location.pathname.startsWith('/session/mac-') && (
         <div className="flex-shrink-0 px-3 pt-2 md:px-2">
           <button
             type="button"
@@ -117,7 +119,10 @@ export default function SidebarContent({
         <h3 className={cn('px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground', isCompact ? 'mx-3' : 'mx-1')}>
           {t('projects.title', { defaultValue: 'Projects' })}
         </h3>
-        <SidebarProjectList {...projectListProps} includeOffPagePins />
+        {routed && <DeviceTree filter={searchFilter} />}
+        <div className={!projectListProps.filteredProjects.length ? 'dn-vm-empty' : undefined}>
+          <SidebarProjectList {...projectListProps} includeOffPagePins />
+        </div>
       </ScrollArea>
 
       {!isRenamingOnMobile && (

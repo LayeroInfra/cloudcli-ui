@@ -3,7 +3,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { SharedBrowser } from './browser.mjs';
 import { Processes } from './processes.mjs';
-import { Project } from './project.mjs';
+import { Project, grant } from './project.mjs';
 
 export class Device {
   constructor({ url, token, roots, folder, notify, approve, changed, browserOptions, ca }) {
@@ -13,6 +13,7 @@ export class Device {
     this.url = new URL('/ws/node', gateway);
     Object.assign(this, { token, folder, notify, approve, changed, browserOptions, ca });
     this.roots = new Map();
+    this.scopes = new Map();
     this.active = new Map();
     this.results = new Map();
     this.attempts = 0;
@@ -29,12 +30,23 @@ export class Device {
     this.hello();
   }
 
+  pauseBrowsers() {
+    for (const entry of [...this.roots.values(), ...this.scopes.values()]) entry.browser.take('private');
+  }
+
   async remove(id) {
     const item = this.roots.get(id);
     if (!item) return;
     this.roots.delete(id);
     for (const task of this.active.values()) if (task.root === id) task.controller.abort();
     this.hello();
+    for (const [key, scoped] of this.scopes) {
+      if (scoped.parent !== id) continue;
+      this.scopes.delete(key);
+      scoped.processes.dispose();
+      scoped.browser.closed = true;
+      await scoped.browser.close();
+    }
     item.browser.closed = true;
     item.processes.dispose();
     await item.browser.close();
@@ -77,9 +89,9 @@ export class Device {
         else if (msg.type === 'request') void this.handle(msg, socket).catch(() => socket.terminate());
         else if (msg.type === 'cancel') this.active.get(msg.id)?.controller.abort();
         else if (msg.type === 'end') {
-          for (const entry of this.roots.values()) { entry.processes.end(msg.id); entry.browser.end(msg.id); }
+          for (const entry of [...this.roots.values(), ...this.scopes.values()]) { entry.processes.end(msg.id); entry.browser.end(msg.id); }
         } else if (msg.type === 'relay') {
-          for (const { processes } of this.roots.values()) if (processes.streams.has(msg.id)) processes.relay(msg.id, msg.data);
+          for (const { processes } of [...this.roots.values(), ...this.scopes.values()]) if (processes.streams.has(msg.id)) processes.relay(msg.id, msg.data);
         }
       } catch { socket.close(4002, 'invalid message'); }
     });
@@ -94,7 +106,7 @@ export class Device {
       this.socket = null;
       if (this.closed) return;
       for (const task of this.active.values()) task.controller.abort();
-      for (const entry of this.roots.values()) {
+      for (const entry of [...this.roots.values(), ...this.scopes.values()]) {
         for (const id of entry.processes.streams.keys()) entry.processes.end(id);
         if (entry.browser.owner) entry.browser.end(entry.browser.owner);
       }
@@ -140,6 +152,22 @@ export class Device {
 
   async execute({ project, processes, browser }, { root, op, args, turn }, signal) {
     project.resolve();
+    if (op === 'scope') {
+      const directory = project.resolve(args.directory);
+      const child = grant(directory, project.grant.mode);
+      if (directory === project.root || !/^[a-f0-9-]{36}$/.test(args.key)) throw Error('Некорректная подпапка.');
+      if (args.check) return { inode: child.inode };
+      if (child.inode !== args.inode || args.op === 'scope') throw Error('Папка изменилась. Выберите её заново.');
+      let scoped = this.scopes.get(args.key);
+      if (!scoped) {
+        const sub = new Project({ ...child, id: args.key });
+        scoped = { parent: root, project: sub, processes: new Processes(sub, this.approve, this.folder),
+          browser: new SharedBrowser(path.join(this.folder, 'browser', args.key), this.browserOptions) };
+        this.scopes.set(args.key, scoped);
+      }
+      if (scoped.parent !== root || scoped.project.root !== directory) throw Error('Доступ закрыт.');
+      return this.execute(scoped, { root: args.key, op: args.op, args: args.args, turn }, signal);
+    }
     switch (op) {
       case 'list': return project.list(args.path);
       case 'read': return project.read(args.path);

@@ -35,13 +35,17 @@ export function createDeviceRouter(service: DeviceService) {
     service.revoke(owner(req), req.params.id);
     res.sendStatus(204);
   });
+  router.post('/:id/tree', async (req, res, next) => {
+    try { res.json(await service.organize(owner(req), req.params.id, req.body ?? {})); }
+    catch (error) { next(error); }
+  });
   router.get('/:id/turns', (req, res) => {
-    res.json(service.turns(owner(req), req.params.id, field(req.query.root)));
+    res.json(service.turns(owner(req), req.params.id, field(req.query.root), req.query.session === undefined ? undefined : field(req.query.session)));
   });
   router.post('/:id/turns', (req, res) => {
     const { provider, root, prompt } = req.body ?? {};
     if (provider !== 'claude' && provider !== 'codex' && provider !== 'antigravity') invalid();
-    res.status(202).json(service.submit(owner(req), req.params.id, field(root), provider, field(prompt, 16000)));
+    res.status(202).json(service.submit(owner(req), req.params.id, field(root), provider, field(prompt, 16000), req.body.session === undefined ? undefined : field(req.body.session)));
   });
   router.delete('/:id/turns/:turn', (req, res) => {
     service.cancel(owner(req), req.params.id, req.params.turn);

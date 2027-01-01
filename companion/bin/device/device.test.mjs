@@ -118,3 +118,29 @@ test('one visible tab, manual takeover during pending click, private mode, resum
   await act('resume', {}, null);
   assert.equal((await act('inspect')).body, '42');
 });
+
+test('scoped folders pin the inode, narrow the Docker mount and respect global browser privacy', async t => {
+  const { root, folder, config } = fixture(t, 'docker');
+  const device = new Device({ url: 'https://localhost', folder, roots: [config], approve: async () => false });
+  t.after(() => device.close());
+  fs.mkdirSync(root + '/frontend');
+  fs.mkdirSync(root + '/core');
+  fs.symlinkSync(root + '/core', root + '/linked');
+  const key = randomUUID();
+  const scope = args => device.execute(device.roots.get(config.id),
+    { root: config.id, op: 'scope', args: { key, directory: 'frontend', ...args } }, new AbortController().signal);
+  const { inode } = await scope({ check: true });
+  await assert.rejects(scope({ check: true, directory: 'linked' }));
+  await assert.rejects(scope({ inode, op: 'list', args: { path: '../core' } }));
+  assert.deepEqual((await scope({ inode, op: 'list', args: {} })).entries, []);
+  const entry = device.scopes.get(key);
+  assert.equal(entry.project.root, root + '/frontend');
+  device.pauseBrowsers();
+  assert.equal(entry.browser.control, 'private');
+  assert.equal(device.roots.get(config.id).browser.control, 'private');
+  fs.renameSync(root + '/frontend', root + '/old');
+  fs.mkdirSync(root + '/frontend');
+  await assert.rejects(scope({ inode, op: 'list', args: {} }), /изменилась/);
+  await device.remove(config.id);
+  assert.equal(device.scopes.size, 0);
+});

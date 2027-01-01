@@ -6,7 +6,10 @@ import type { DeviceOperation, DeviceRun, DeviceTurn } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
 type Root = { id: string; name: string; mode: 'docker' | 'native' };
+type Item = { id: string; name: string; kind: 'project' | 'folder' | 'session'; parent: string; root: string;
+  directory?: string; inode?: string; provider?: DeviceTurn['provider']; native?: string };
 type Device = {
+  tree?: Item[];
   id: string; name: string; digest: string; roots: Root[]; lastSeen: number; turns: DeviceTurn[];
 };
 type Store = { get(key: string): string | null; set(key: string, value: string): void };
@@ -67,7 +70,12 @@ export class DeviceService {
   }
 
   list(owner: number) {
-    return this.devices(owner).map(({ id, name, lastSeen, roots, turns }) => ({
+    return this.devices(owner).map(({ id, name, lastSeen, roots, turns, digest: credential, tree = [] }) => ({
+      revoked: !credential,
+      tree: tree.map(({ id, name, kind, parent, root, directory, provider }) => ({
+        id, name, kind, parent, root, directory, provider,
+        state: turns.find(t => t.session === id && ['running', 'waiting'].includes(t.state))?.state,
+      })),
       id, name, lastSeen, roots, online: !!this.peers.get(id)?.ready,
       active: turns.filter((t) => t.state === 'running' || t.state === 'waiting').length,
     }));
@@ -75,7 +83,7 @@ export class DeviceService {
 
   pair(owner: number, name: string) {
     const devices = this.devices(owner);
-    if (devices.length >= 12) throw fault('Отключите неиспользуемое устройство.');
+    if (devices.filter(d => d.digest).length >= 12) throw fault('Отключите неиспользуемое устройство.');
     const id = randomUUID();
     const secret = randomBytes(32).toString('base64url');
     devices.push({ id, name, digest: digest(secret).toString('hex'), lastSeen: 0, roots: [], turns: [] });
@@ -85,10 +93,13 @@ export class DeviceService {
 
   revoke(owner: number, id: string) {
     const device = this.find(owner, id);
+    if (!device.digest) return;
     const devices = this.devices(owner);
     const index = devices.indexOf(device);
-    devices.splice(index, 1);
-    try { this.save(owner); } catch (error) { devices.splice(index, 0, device); throw error; }
+    const archive = device.tree?.length ? [{ ...device, digest: '', roots: [],
+      turns: device.turns.map(t => ['waiting', 'running'].includes(t.state) ? { ...t, state: 'cancelled' as const } : t) }] : [];
+    devices.splice(index, 1, ...archive);
+    try { this.save(owner); } catch (error) { devices.splice(index, archive.length, device); throw error; }
     const peer = this.peers.get(id);
     if (peer) this.disconnect(id, peer);
     for (const run of this.running.values()) if (run.device === id) run.controller.abort();
@@ -101,7 +112,7 @@ export class DeviceService {
     const owner = Number(match[1]);
     if (!this.activeOwner(owner)) return null;
     const device = this.devices(owner).find((d) => d.id === match[2]);
-    if (!device || !timingSafeEqual(digest(match[3]), Buffer.from(device.digest, 'hex'))) return null;
+    if (!device?.digest || !timingSafeEqual(digest(match[3]), Buffer.from(device.digest, 'hex'))) return null;
     return { owner, id: device.id };
   }
 
@@ -149,7 +160,7 @@ export class DeviceService {
           device.roots = roots;
           device.lastSeen = Date.now();
           for (const turn of device.turns) {
-            if (seen.has(turn.root)) continue;
+            if (seen.has(this.binding(device, turn.root)?.root ?? turn.root)) continue;
             if (turn.state === 'waiting') { turn.state = 'cancelled'; turn.answer = 'Доступ к папке закрыт.'; }
             this.running.get(turn.id)?.controller.abort();
           }
@@ -179,6 +190,62 @@ export class DeviceService {
     }
   }
 
+  private binding(device: Device, key: string) {
+    return device.tree?.find(n => n.kind === 'project' && n.id === key);
+  }
+
+  async organize(owner: number, id: string, input: Record<string, unknown>) {
+    const device = this.find(owner, id);
+    if (!device.digest) throw fault('Доступ отозван.');
+    const tree = device.tree ??= [];
+    const key = randomUUID();
+    const { kind, parent, name, root, directory, action } = input;
+    const target = tree.find(n => n.id === parent);
+    const nodes: Item[] = [];
+    let item: Item;
+    if (action === 'rename' || action === 'move' || action === 'remove') {
+      const current = tree.find(n => n.id === input.id);
+      if (!current) throw fault('Элемент не найден.');
+      if (action === 'rename') {
+        if (typeof name !== 'string' || !name.trim() || name.length > 120) throw fault('Укажите название.');
+        current.name = name.trim();
+      } else if (action === 'remove') {
+        if (current.kind !== 'folder' || tree.some(n => n.parent === current.id)) throw fault('Удалить можно только пустую папку.');
+        tree.splice(tree.indexOf(current), 1);
+      } else {
+        if (!target || (target.kind === 'project' ? target.id : target.root) !== current.root || current.kind === 'project'
+          || (current.kind === 'folder' && target.kind === 'session')) throw fault('Недопустимый перенос.');
+        for (let n: Item | undefined = target; n; n = tree.find(x => x.id === n?.parent)) {
+          if (current === n) throw fault('Нельзя перенести внутрь себя.');
+        }
+        current.parent = target.id;
+      }
+      item = current;
+    } else {
+      if (typeof name !== 'string' || !name.trim() || name.length > 120) throw fault('Укажите название.');
+      if (kind === 'project') {
+        if (typeof root !== 'string' || typeof directory !== 'string' || directory.length > 2000 ||
+          (directory && directory.split('/').some(s => !s || s === '.' || s === '..'))) throw fault('Укажите папку.');
+        const probe = await this.dispatch(device, root, directory
+          ? { op: 'scope', args: { check: true, directory, key } }
+          : { op: 'list', args: { path: '.' } }) as { inode?: string };
+        if (directory && !probe.inode) throw fault('Обновите Companion на Mac.');
+        if (!this.devices(owner).includes(device) || !device.roots.some(r => r.id === root)) throw failedLink();
+        if (input.duplicate !== true && tree.some(n => n.kind === kind && n.root === root && n.directory === directory))
+          throw fault('Проект для этой папки уже существует.');
+        nodes.push({ id: key, name: name.trim(), kind, parent: '', root, directory, inode: probe.inode });
+        item = { id: randomUUID(), kind: 'session', name: 'Новая сессия', parent: key, root: key };
+      } else {
+        if (!target || (kind !== 'folder' && kind !== 'session') || (kind === 'folder' && target.kind === 'session'))
+          throw fault('Выберите проект или папку.');
+        item = { id: key, name: name.trim(), kind, parent: target.id, root: target.kind === 'project' ? target.id : target.root };
+      }
+      tree.push(...nodes, item);
+    }
+    this.save(owner);
+    return { id: item.id };
+  }
+
   request(owner: number, id: string, root: string, operation: DeviceOperation, signal?: AbortSignal) {
     if (!supported.has(operation.op)) throw fault('Операция недоступна.');
     const device = this.find(owner, id);
@@ -186,6 +253,11 @@ export class DeviceService {
   }
 
   private async dispatch(device: Device, root: string, operation: DeviceOperation, signal?: AbortSignal, turn?: string) {
+    const project = this.binding(device, root);
+    if (project?.directory) {
+      operation = { op: 'scope', args: { key: project.id, directory: project.directory, inode: project.inode, ...operation } };
+    }
+    root = project?.root ?? root;
     if (!device.roots.some((item) => item.id === root)) throw fault('Папка не подключена.', 404);
     const peer = this.peers.get(device.id);
     if (!peer?.ready || peer.socket.readyState !== 1) throw failedLink();
@@ -204,7 +276,7 @@ export class DeviceService {
         if (peer.socket.readyState === 1) peer.socket.send(JSON.stringify({ type: 'cancel', id }));
         finish(fault('Операция прервана. Перед повтором проверьте результат на Mac.', 409));
       };
-      const timer = setTimeout(cancel, operation.op === 'run' ? 660_000 : 125_000);
+      const timer = setTimeout(cancel, operation.op === 'run' || operation.op === 'scope' ? 660_000 : 125_000);
       peer.pending.set(id, { finish });
       signal?.addEventListener('abort', cancel, { once: true });
       peer.socket.send(JSON.stringify({ type: 'request', id, root, op: operation.op, args: operation.args, turn }), (error) => {
@@ -213,19 +285,26 @@ export class DeviceService {
     });
   }
 
-  turns(owner: number, id: string, root: string) {
-    return this.find(owner, id).turns.filter((turn) => turn.root === root);
+  turns(owner: number, id: string, root: string, session?: string) {
+    return this.find(owner, id).turns.filter((turn) => turn.root === root && turn.session === session);
   }
 
-  submit(owner: number, id: string, root: string, provider: DeviceTurn['provider'], prompt: string) {
+  submit(owner: number, id: string, root: string, provider: DeviceTurn['provider'], prompt: string, session?: string) {
     const device = this.find(owner, id);
-    if (!device.roots.some((item) => item.id === root)) throw fault('Папка не подключена.', 404);
+    const node = device.tree?.find(n => n.kind === 'session' && n.id === session && n.root === root);
+    if ((session || this.binding(device, root)) && !node) throw fault('Сессия не найдена.');
+    if (node?.provider && node.provider !== provider) throw fault('Создайте сессию для другого агента.');
+    if (!device.roots.some((item) => item.id === (this.binding(device, root)?.root ?? root))) throw fault('Папка не подключена.', 404);
     if (device.turns.filter((t) => t.state === 'waiting').length >= 16) throw fault('Очередь заполнена.', 429);
-    const turn: DeviceTurn = { id: randomUUID(), root, provider, prompt, created: Date.now(), state: 'waiting', answer: '', steps: [] };
+    if (node && !node.provider) {
+      node.provider = provider;
+      if (node.name === 'Новая сессия') node.name = prompt.slice(0, 60);
+    }
+    const turn: DeviceTurn = { session, id: randomUUID(), root, provider, prompt, created: Date.now(), state: 'waiting', answer: '', steps: [] };
     const previous = device.turns;
     device.turns = [...previous, turn];
-    while (device.turns.length > 100 || JSON.stringify(device.turns).length > 700000) {
-      const first = device.turns.findIndex((t) => t.state !== 'waiting' && t.state !== 'running');
+    while (!session && device.turns.filter(t => !t.session).length > 100) {
+      const first = device.turns.findIndex((t) => !t.session && t.state !== 'waiting' && t.state !== 'running');
       if (first < 0) break;
       device.turns.splice(first, 1);
     }
@@ -258,14 +337,20 @@ export class DeviceService {
     if (!turn) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const history = device.turns.filter((t) => t.root === turn.root && t.state === 'done')
+    const chat = device.tree?.find(n => n.id === turn.session);
+    const history = turn.session ? '' : device.turns.filter((t) => !t.session && t.root === turn.root && t.state === 'done')
       .slice(-8).map((t) => 'User: ' + t.prompt + '\n' + t.provider + ': ' + t.answer).join('\n').slice(-18000);
     turn.state = 'running';
     try { this.save(owner); } catch (error) { turn.state = 'waiting'; throw error; }
     this.running.set(turn.id, { device: device.id, turn, controller });
     const timer = setTimeout(() => controller.abort(new Error('Время выполнения задачи истекло.')), 30 * 60_000);
     const run: DeviceRun = {
-      signal, turn, history,
+      signal, turn, history, resume: chat?.native,
+      remember: chat ? (id) => {
+        if (!id || id === 'undefined' || (chat.native && chat.native !== id)) throw fault('Не удалось восстановить сессию.');
+        chat.native = id;
+        this.save(owner);
+      } : undefined,
       invoke: (operation) => this.dispatch(device, turn.root, operation, signal, turn.id),
       progress: (text) => {
         if (!signal.aborted) turn.steps = [...turn.steps.slice(-39), text.slice(0, 180)];

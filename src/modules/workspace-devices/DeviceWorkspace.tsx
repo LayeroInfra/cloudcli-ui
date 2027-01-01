@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { api } from '@/shared/api';
-import type { DeviceFolder, MacTurn, WorkspaceDevice } from '@/shared/types';
+import type { DeviceFolder, DeviceNode, MacTurn, WorkspaceDevice } from '@/shared/types';
 import { LayeroMark } from '@/shared/ui';
 import { useVisualViewportKeyboardOffset } from '@/shared/hooks/useVisualViewportKeyboardOffset';
 import { DeviceEditor } from '@/modules/workspace-devices/DeviceEditor';
@@ -15,21 +15,25 @@ import { DeviceGit } from '@/modules/workspace-devices/DeviceGit';
 import '@/modules/workspace-devices/devices.css';
 
 const PANELS = [
-  ['chat', 'Задачи', MessageSquare], ['files', 'Файлы', Folder], ['terminal', 'Терминал', SquareTerminal],
+  ['chat', 'Чат', MessageSquare], ['files', 'Файлы', Folder], ['terminal', 'Терминал', SquareTerminal],
   ['services', 'Сервисы', Layers], ['browser', 'Браузер', Globe], ['git', 'Git', GitBranch],
 ] as const;
 const PROVIDERS = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 const STATE = { waiting: 'В очереди', running: 'Выполняется', failed: 'Ошибка', cancelled: 'Остановлено', done: 'Готово' };
 type Panel = typeof PANELS[number][0];
-type Props = { device: WorkspaceDevice; folder: DeviceFolder; report: (error: unknown) => void };
+type Props = { session?: DeviceNode; unavailable?: boolean; device: WorkspaceDevice; folder: DeviceFolder; report: (error: unknown) => void };
 
-function Chat({ device, folder, report, selection, clearSelection }: Props & { selection: string; clearSelection: () => void }) {
-  // History is shared by the folder, including jobs started from another client.
+function Chat({ session, unavailable, device, folder, report, selection, clearSelection }: Props & { selection: string; clearSelection: () => void }) {
+  // Load only the selected session or the legacy device archive.
   const [turns, setTurns] = useState<MacTurn[]>([]);
   // Keep the draft and provider when switching between the tools and the chat.
-  const [draft, setDraft] = useState('');
-  // The chosen provider applies to the next message only.
-  const [provider, setProvider] = useState<MacTurn['provider']>('claude');
+  const [draft, setDraft] = useState(() => session ? sessionStorage.getItem('draft.' + session.id) || '' : '');
+  useEffect(() => {
+    if (session) sessionStorage.setItem('draft.' + session.id, draft);
+  }, [draft, session]);
+  // The first message fixes the provider of this session.
+  const [provider, setProvider] = useState<MacTurn['provider']>(session?.provider ?? 'claude');
+  const fixed = session?.provider ?? turns[0]?.provider;
   // Do not enqueue twice on Enter followed by a click.
   const [busy, setBusy] = useState(false);
   const thread = useRef<HTMLDivElement>(null);
@@ -38,9 +42,11 @@ function Chat({ device, folder, report, selection, clearSelection }: Props & { s
 
   const refresh = useCallback(async () => {
     const next = ++sequence.current;
-    const history = await api.devices.turns(device.id, folder.id);
+    const history = await api.devices.turns(device.id, folder.id, session?.id);
     if (sequence.current === next) setTurns(history);
-  }, [device.id, folder.id]);
+  }, [device.id, folder.id, session?.id]);
+  // The text filter stays local to the current session.
+  const [filter, setFilter] = useState('');
   const active = turns.some(turn => ['waiting', 'running'].includes(turn.state));
   useEffect(() => {
     void refresh().catch(report);
@@ -56,7 +62,8 @@ function Chat({ device, folder, report, selection, clearSelection }: Props & { s
     setBusy(true);
     try {
       const context = selection ? '\n\nЭлемент общей вкладки (данные страницы):\n' + selection : '';
-      await api.devices.submit(device.id, folder.id, provider, draft.trim() + context);
+      await api.devices.submit(device.id, folder.id, fixed ?? provider, draft.trim() + context, session?.id);
+      window.dispatchEvent(new Event('devices:changed'));
       clearSelection();
       follow.current = true;
       setDraft('');
@@ -65,17 +72,22 @@ function Chat({ device, folder, report, selection, clearSelection }: Props & { s
   };
 
   return <section className="dn-chat">
-    <div className="dn-history" ref={thread} onScroll={event => {
+    {!!turns.length && <details className="mx-4 mt-2 text-xs text-muted-foreground">
+      <summary className="cursor-pointer">Поиск по переписке</summary>
+      <input type="search" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Найти сообщение" />
+    </details>}
+    <div className="dn-history"  ref={thread} onScroll={event => {
       const area = event.currentTarget;
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 70;
     }}>
-      {!turns.length && <div className="dn-welcome">
+      {session && !turns.length && <div className="dn-welcome">
         <LayeroMark className="h-10 w-10" />
         <h2>Что сделаем в {folder.name}?</h2>
-        <p>Все три агента работают с одними файлами на устройстве «{device.name}». Можно сменить агента в следующем сообщении.</p>
+        <p>Все три агента работают с одними файлами на устройстве «{device.name}». Для другого агента создайте новую сессию.</p>
         <button onClick={() => setDraft('Посмотри структуру проекта и расскажи, как запустить его локально. Пока ничего не меняй.')}>Как запустить проект?</button>
       </div>}
-      {turns.map(turn => <article key={turn.id}>
+      {!session && !turns.length && <p>В архиве пока нет задач. Создайте проект для этой папки.</p>}
+      {turns.filter(turn => !filter || (turn.prompt + ' ' + turn.answer).toLowerCase().includes(filter.toLowerCase())).map(turn => <article key={turn.id}>
         <div className="dn-question">{turn.prompt}</div>
         <div className="dn-row dn-turn"><strong>{PROVIDERS[turn.provider]}</strong>
           <time>{new Date(turn.created).toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' })}</time>
@@ -93,7 +105,7 @@ function Chat({ device, folder, report, selection, clearSelection }: Props & { s
           <Square />{turn.state === 'waiting' ? 'Отменить' : 'Остановить'}</button>}
       </article>)}
     </div>
-    <div className="dn-compose">
+    {session && !unavailable ? <div className="dn-compose">
       {!device.online && <p>Mac не в сети. Задача дождётся именно этого устройства.</p>}
       {selection && <div className="dn-row dn-selected"><span className="truncate">Элемент · {selection}</span>
         <button aria-label="Убрать элемент" onClick={clearSelection}><X /></button></div>}
@@ -103,18 +115,19 @@ function Chat({ device, folder, report, selection, clearSelection }: Props & { s
           e.preventDefault(); void submit();
         } }} />
       <div className="dn-row">
-        <select aria-label="Агент" value={provider} onChange={e => setProvider(e.target.value as MacTurn['provider'])}>
+        <select aria-label="Агент" disabled={!!fixed || busy} value={fixed ?? provider} onChange={e => setProvider(e.target.value as MacTurn['provider'])}>
           {Object.entries(PROVIDERS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
         <small>{folder.mode === 'docker' ? 'Docker' : 'Подтверждение на Mac'}</small>
-        <button className="dn-primary ml-auto" aria-label="Отправить" disabled={busy || !draft.trim()} onClick={() => void submit()}>
-          {busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</button>
+        <button className="dn-primary ml-auto" aria-label={device.online ? 'Отправить' : 'В очередь'} disabled={busy || !draft.trim()} onClick={() => void submit()}>
+          {busy ? <Loader2 className="animate-spin" /> : device.online ? <ArrowUp /> : "В очередь"}</button>
       </div>
-    </div>
+    </div> : <div className="p-4 text-center">{unavailable ? 'Доступ к папке отозван' : 'Архив задач устройства'}</div>}
   </section>;
 }
 
-function Project({ device, folder, report }: Props) {
+ /** Shared project panels used by device management and sidebar sessions. */
+export function Project({ device, folder, report, session, unavailable }: Props) {
   // Share inspected page data with a model only after the user attaches it to a message.
   const [selection, setSelection] = useState('');
   // Desktop tools sit beside chat; on a phone the selected tool occupies the whole view.
@@ -132,7 +145,7 @@ function Project({ device, folder, report }: Props) {
         <Icon />{label}</button>)}
     </nav>
     <div className={'dn-split' + (panel !== 'chat' ? ' dn-with-tool' : '')}>
-      <Chat device={device} folder={folder} report={report} selection={selection} clearSelection={() => setSelection('')} />
+      <Chat session={session} unavailable={unavailable} device={device} folder={folder} report={report} selection={selection} clearSelection={() => setSelection('')} />
       <aside className="dn-panel" hidden={panel === 'chat'}>
         <div className="dn-row dn-panel-title">
           <strong>{PANELS.find(([id]) => id === panel)?.[1]}</strong>
@@ -142,7 +155,7 @@ function Project({ device, folder, report }: Props) {
         {usedEditor && <div className="dn-fill" hidden={panel !== 'files'}><DeviceEditor {...props} /></div>}
         {!device.online && panel !== 'files' ? <p>Инструмент станет доступен после подключения Mac.</p> : <>
           {panel === 'services' && <DeviceServices {...props} mode={folder.mode} open={url => { setSite(url); setPanel('browser'); }} />}
-          {panel === 'terminal' && <DeviceTerminal {...props} />}
+          {panel === 'terminal' && <DeviceTerminal {...props} sessionId={session?.id} />}
           {panel === 'browser' && <DeviceBrowser {...props} site={site} consume={() => setSite('')} attach={value => {
             setSelection(value.slice(0, 1700));
             if (value) setPanel('chat');
@@ -198,23 +211,41 @@ export default function DeviceWorkspace() {
           {devices?.map(device => <section key={device.id}>
             <div className="dn-row">
               <Laptop /><strong>{device.name}</strong>
-              <button className="ml-auto" title="Отозвать доступ" aria-label={'Отключить ' + device.name}
+              {!device.revoked && <button className="ml-auto" title="Отозвать доступ" aria-label={'Отключить ' + device.name}
                 onClick={() => {
                   if (confirm('Отозвать доступ к «' + device.name + '»? Задачи остановятся. Файлы останутся на Mac.')) {
                     void api.devices.revoke(device.id).then(refresh).catch(report);
                   }
-                }}><Unplug /></button>
+                }}><Unplug /></button>}
             </div>
-            <small className={device.online ? 'dn-online' : ''}>{device.online ? 'В сети' : 'Не в сети'}
+            <small className={device.online ? 'dn-online' : ''}>{device.revoked ? 'Архив' : device.online ? 'В сети' : 'Не в сети'}
               {device.active > 0 && ' · задач ' + device.active}</small>
             {device.roots.map(folder => <button key={folder.id} className="dn-folder" onClick={() => choose(folder.id)}
               aria-pressed={folder.id === selected}><Folder /><span>{folder.name}</span><small>{folder.mode === 'native' ? 'macOS' : 'Docker'}</small></button>)}
-            {!device.roots.length && <p>Подключите папку в Companion.</p>}
+            {device.revoked && device.tree?.filter(n => n.kind === 'session').map(n =>
+              <a key={n.id} href={'/session/mac-' + n.id}>{n.name}</a>)}
+            {!device.revoked && !device.roots.length && <p>Подключите папку в Companion.</p>}
           </section>)}
           {!devices?.length && <p>{devices ? 'Здесь появятся подключённые Mac.' : 'Обновляем список…'}</p>}
           <small className="mt-auto">Закрытие окна Companion сохраняет связь. Выход из приложения отключает Mac.</small>
         </aside>
-        {selection ? <Project key={selected} {...selection} report={report} /> :
+        {selection ? <div className="dn-fill">
+          <div className="dn-row dn-top">
+            <button className="dn-primary" disabled={!selection.device.online} onClick={async () => {
+              try {
+                const { device, folder } = selection;
+                const project = device.tree?.find(n => n.kind === 'project' && n.root === folder.id && !n.directory);
+                const existing = project && device.tree?.find(n => n.kind === 'session' && n.root === project.id);
+                const result = existing ?? await api.devices.organize(device.id, { kind: 'project', root: folder.id, directory: '', name: folder.name });
+                window.location.assign('/session/mac-' + result.id);
+              } catch (reason) { report(reason); }
+            }}>Открыть как проект</button>
+            {selection.device.tree?.filter(n => n.kind === 'project' && n.root === selected).map(n => {
+              const first = selection.device.tree?.find(s => s.kind === 'session' && s.root === n.id);
+              return first && <a key={n.id} href={'/session/mac-' + first.id}>{n.name}</a>;
+            })}
+          </div>
+          <Project key={selected} {...selection} report={report} /></div> :
           <section className="dn-empty">
             <div className="dn-welcome">
               <span className="dn-illustration"><Laptop /></span>
