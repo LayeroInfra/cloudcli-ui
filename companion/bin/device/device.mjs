@@ -30,10 +30,16 @@ export class Device {
     this.hello();
   }
 
+  pauseBrowsers() {
+    for (const entry of [...this.roots.values(), ...this.scopes.values()]) entry.browser.take('private');
+  }
+
   async remove(id) {
     const item = this.roots.get(id);
     if (!item) return;
     this.roots.delete(id);
+    for (const task of this.active.values()) if (task.root === id) task.controller.abort();
+    this.hello();
     for (const [key, scoped] of this.scopes) {
       if (scoped.parent !== id) continue;
       this.scopes.delete(key);
@@ -41,8 +47,6 @@ export class Device {
       scoped.browser.closed = true;
       await scoped.browser.close();
     }
-    for (const task of this.active.values()) if (task.root === id) task.controller.abort();
-    this.hello();
     item.browser.closed = true;
     item.processes.dispose();
     await item.browser.close();
