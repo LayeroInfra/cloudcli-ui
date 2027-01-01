@@ -45,6 +45,8 @@ function Chat({ session, unavailable, device, folder, report, selection, clearSe
     const history = await api.devices.turns(device.id, folder.id, session?.id);
     if (sequence.current === next) setTurns(history);
   }, [device.id, folder.id, session?.id]);
+  // The text filter stays local to the current session.
+  const [filter, setFilter] = useState('');
   const active = turns.some(turn => ['waiting', 'running'].includes(turn.state));
   useEffect(() => {
     void refresh().catch(report);
@@ -70,7 +72,11 @@ function Chat({ session, unavailable, device, folder, report, selection, clearSe
   };
 
   return <section className="dn-chat">
-    <div className="dn-history" ref={thread} onScroll={event => {
+    {!!turns.length && <details className="mx-4 mt-2 text-xs text-muted-foreground">
+      <summary className="cursor-pointer">Поиск по переписке</summary>
+      <input type="search" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Найти сообщение" />
+    </details>}
+    <div className="dn-history"  ref={thread} onScroll={event => {
       const area = event.currentTarget;
       follow.current = area.scrollHeight - area.scrollTop - area.clientHeight < 70;
     }}>
@@ -81,7 +87,7 @@ function Chat({ session, unavailable, device, folder, report, selection, clearSe
         <button onClick={() => setDraft('Посмотри структуру проекта и расскажи, как запустить его локально. Пока ничего не меняй.')}>Как запустить проект?</button>
       </div>}
       {!session && !turns.length && <p>В архиве пока нет задач. Создайте проект для этой папки.</p>}
-      {turns.map(turn => <article key={turn.id}>
+      {turns.filter(turn => !filter || (turn.prompt + ' ' + turn.answer).toLowerCase().includes(filter.toLowerCase())).map(turn => <article key={turn.id}>
         <div className="dn-question">{turn.prompt}</div>
         <div className="dn-row dn-turn"><strong>{PROVIDERS[turn.provider]}</strong>
           <time>{new Date(turn.created).toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' })}</time>
@@ -205,18 +211,20 @@ export default function DeviceWorkspace() {
           {devices?.map(device => <section key={device.id}>
             <div className="dn-row">
               <Laptop /><strong>{device.name}</strong>
-              <button className="ml-auto" title="Отозвать доступ" aria-label={'Отключить ' + device.name}
+              {!device.revoked && <button className="ml-auto" title="Отозвать доступ" aria-label={'Отключить ' + device.name}
                 onClick={() => {
                   if (confirm('Отозвать доступ к «' + device.name + '»? Задачи остановятся. Файлы останутся на Mac.')) {
                     void api.devices.revoke(device.id).then(refresh).catch(report);
                   }
-                }}><Unplug /></button>
+                }}><Unplug /></button>}
             </div>
-            <small className={device.online ? 'dn-online' : ''}>{device.online ? 'В сети' : 'Не в сети'}
+            <small className={device.online ? 'dn-online' : ''}>{device.revoked ? 'Архив' : device.online ? 'В сети' : 'Не в сети'}
               {device.active > 0 && ' · задач ' + device.active}</small>
             {device.roots.map(folder => <button key={folder.id} className="dn-folder" onClick={() => choose(folder.id)}
               aria-pressed={folder.id === selected}><Folder /><span>{folder.name}</span><small>{folder.mode === 'native' ? 'macOS' : 'Docker'}</small></button>)}
-            {!device.roots.length && <p>Подключите папку в Companion.</p>}
+            {device.revoked && device.tree?.filter(n => n.kind === 'session').map(n =>
+              <a key={n.id} href={'/session/mac-' + n.id}>{n.name}</a>)}
+            {!device.revoked && !device.roots.length && <p>Подключите папку в Companion.</p>}
           </section>)}
           {!devices?.length && <p>{devices ? 'Здесь появятся подключённые Mac.' : 'Обновляем список…'}</p>}
           <small className="mt-auto">Закрытие окна Companion сохраняет связь. Выход из приложения отключает Mac.</small>

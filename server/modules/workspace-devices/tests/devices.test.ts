@@ -181,6 +181,13 @@ test('nested device sessions resume their own provider after restart, never the 
       assert.equal(next.turns(1, id, project).length, 0);
       peer.reply(peer.sent.at(-1)?.id, 'ok');
       await tick();
+      await next.organize(1, id, { action: 'move', id: session, parent: project });
+      next.revoke(1, id);
+      const archived = build();
+      assert.equal(archived.list(1)[0].revoked, true);
+      assert.equal(archived.authenticate('Bearer ' + token), null);
+      assert.equal(archived.turns(1, id, project, child).length, 1);
+      assert.throws(() => archived.submit(1, id, project, 'codex', 'revoked', session));
     } finally { peer.close(); }
   } finally { socket.close(); }
 });

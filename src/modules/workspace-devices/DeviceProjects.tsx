@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 
 import { Project } from '@/modules/workspace-devices/DeviceWorkspace';
 import { api } from '@/shared/api';
+import { IS_PLATFORM } from '@/shared/utils';
 import type { DeviceNode, WorkspaceDevice } from '@/shared/types';
 
 const changed = () => window.dispatchEvent(new Event('devices:changed'));
@@ -16,6 +17,7 @@ function useDevices() {
   const [error, setError] = useState('');
   const report = useCallback((e: unknown) => setError(message(e)), []);
   useEffect(() => {
+    if (IS_PLATFORM) return;
     let seq = 0;
     const refresh = () => {
       const current = ++seq;
@@ -44,7 +46,7 @@ export function DeviceProjectForm({ selected, select, close }: {
 }) {
   const { devices, error, report } = useDevices();
   const open = useOpenSession();
-  const device = devices?.find(d => d.id === selected);
+  const device = devices?.find(d => d.id === selected && !d.revoked);
   // Bind the selection to a grant, even when the visible name changes.
   const [root, setRoot] = useState('');
   // Relative path below the grant.
@@ -78,6 +80,7 @@ export function DeviceProjectForm({ selected, select, close }: {
       close(); open(result.id);
     } catch (e) { report(e); } finally { setBusy(false); }
   }
+  if (IS_PLATFORM) return null;
   return <section className="dn-workspace space-y-3 px-6 py-4">
     <label className="flex items-center gap-3">Устройство
       <select aria-label="Устройство" className="flex-1" value={selected} disabled={busy} onChange={event => {
@@ -85,7 +88,7 @@ export function DeviceProjectForm({ selected, select, close }: {
       }}>
         <option value="">Сервер Workspace</option>
         {selected && !device && <option value={selected}>Устройство недоступно</option>}
-        {devices?.map(d => <option key={d.id} value={d.id}>{d.name} · {d.online ? 'В сети' : 'Не в сети'}</option>)}
+        {devices?.filter(d => !d.revoked).map(d => <option key={d.id} value={d.id}>{d.name} · {d.online ? 'В сети' : 'Не в сети'}</option>)}
       </select>
     </label>
     {error && <p role="alert" className="text-destructive">{error}</p>}
@@ -134,7 +137,7 @@ export function DeviceTree({ filter }: { filter: string }) {
   const search = filter.trim().toLowerCase();
   return <div className="dn-project-tree px-1 text-sm">
     {error && !error.includes("404") && <button className="text-destructive" onClick={() => report('')}>{error} ×</button>}
-    {devices?.map(device => {
+    {devices?.filter(d => !d.revoked).map(device => {
       const tree = device.tree ?? [];
       const children = (id: string) => tree.filter(n => n.parent === id);
       function matches(n: DeviceNode): boolean {
@@ -213,6 +216,9 @@ export function DeviceSession({ id, menu }: { id: string; menu?: () => void }) {
   const session = device?.tree?.find(n => n.id === id);
   const project = device?.tree?.find(n => n.id === session?.root);
   const grant = device?.roots.find(r => r.id === project?.root);
+  useEffect(() => {
+    if (session && project) document.title = session.name + ' · ' + project.name;
+  }, [session, project]);
   if (!device || !session || !project) return <div className="m-auto">{error || (devices ? 'Сессия недоступна' : 'Загружаем сессию…')} <a href="/">К проектам</a></div>;
   return <main className="dn-workspace flex min-h-0 flex-1 flex-col">
     <header className="dn-row dn-top pwa-header-safe">

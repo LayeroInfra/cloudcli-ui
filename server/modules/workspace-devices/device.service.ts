@@ -70,7 +70,8 @@ export class DeviceService {
   }
 
   list(owner: number) {
-    return this.devices(owner).map(({ id, name, lastSeen, roots, turns, tree = [] }) => ({
+    return this.devices(owner).map(({ id, name, lastSeen, roots, turns, digest: credential, tree = [] }) => ({
+      revoked: !credential,
       tree: tree.map(({ id, name, kind, parent, root, directory, provider }) => ({
         id, name, kind, parent, root, directory, provider,
         state: turns.find(t => t.session === id && ['running', 'waiting'].includes(t.state))?.state,
@@ -92,6 +93,7 @@ export class DeviceService {
 
   revoke(owner: number, id: string) {
     const device = this.find(owner, id);
+    if (!device.digest) return;
     const devices = this.devices(owner);
     const index = devices.indexOf(device);
     const archive = device.tree?.length ? [{ ...device, digest: '', roots: [],
