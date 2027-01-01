@@ -138,3 +138,49 @@ test('REST rejects a mismatched user, query-only tokens, malformed operations an
     assert.equal((await post('/' + id + '/request', { op: 'list', root: 'abc', args: [] })).status, 400);
   } finally { server.close(); }
 });
+
+test('nested device sessions resume their own provider after restart, never the folder transcript', async () => {
+  const { service, calls, build, link } = setup();
+  const { id, token } = service.pair(1, 'personal');
+  const root = randomUUID();
+  const socket = link(token, root);
+  try {
+    const creating = service.organize(1, id, { kind: 'project', name: 'UI', root, directory: '' });
+    socket.reply(socket.sent.at(-1)?.id, 'ok');
+    const session = (await creating).id;
+    const project = service.list(1)[0].tree[0].id;
+    const make = async (parent: string, kind = 'folder') => (await service.organize(1, id, { parent, kind, name: kind })).id;
+    const top = await make(project);
+    const inner = await make(top);
+    await service.organize(1, id, { action: 'move', id: session, parent: inner });
+    const child = await make(session, 'session');
+    await assert.rejects(service.organize(1, id, { action: 'move', id: top, parent: inner }));
+    await assert.rejects(service.organize(2, id, { action: 'rename', id: session, name: 'intruder' }));
+    service.submit(1, id, project, 'codex', 'secret', session);
+    await tick();
+    calls[0].remember?.('thread-private');
+    socket.reply(socket.sent.at(-1)?.id, 'answer');
+    await tick();
+    assert.throws(() => service.submit(1, id, project, 'claude', 'wrong', session));
+    socket.close();
+    service.submit(1, id, project, 'codex', 'continue', session);
+    service.submit(1, id, project, 'antigravity', 'child', child);
+    const next = build();
+    const peer = link(token, root, next);
+    try {
+      await tick();
+      assert.equal(calls[1].resume, 'thread-private');
+      assert.equal(calls[1].history, '');
+      assert.equal(next.list(1)[0].tree.find(n => n.id === child)?.parent, session);
+      assert.ok(!JSON.stringify(next.list(1)).includes('thread-private'));
+      peer.reply(peer.sent.at(-1)?.id, 'done');
+      await tick();
+      assert.equal(calls[2].resume, undefined);
+      assert.equal(calls[2].history, '');
+      assert.equal(next.turns(1, id, project, child).length, 1);
+      assert.equal(next.turns(1, id, project).length, 0);
+      peer.reply(peer.sent.at(-1)?.id, 'ok');
+      await tick();
+    } finally { peer.close(); }
+  } finally { socket.close(); }
+});

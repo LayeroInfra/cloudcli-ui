@@ -8,7 +8,7 @@ import type { DevicePanelProps } from '@/shared/types';
 type Frame = { id: string; output: string; offset: number; closed: boolean };
 
 /** Interactive PTY for DeviceWorkspace. The Mac owns the shell until explicit close or grant removal. */
-export function DeviceTerminal({ request, report }: DevicePanelProps) {
+export function DeviceTerminal({ request, report, sessionId }: DevicePanelProps & { sessionId?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const close = useRef<() => void>(() => undefined);
   // A new connection starts only on user action. A lost input is never automatically replayed.
@@ -40,7 +40,7 @@ export function DeviceTerminal({ request, report }: DevicePanelProps) {
       if (action === 'input') input = input.slice(data.length);
       if (action === 'resize') resize = false;
       try {
-        const frame = await request<Frame>('terminal', { action, input: data, id, offset, cols: terminal.cols, rows: terminal.rows }, signal);
+        const frame = await request<Frame>('terminal', { sessionId, action, input: data, id, offset, cols: terminal.cols, rows: terminal.rows }, signal);
         if (signal.aborted) return;
         id = frame.id;
         offset = frame.offset;
@@ -67,7 +67,7 @@ export function DeviceTerminal({ request, report }: DevicePanelProps) {
     fit.fit();
     void pump();
     return () => { controller.abort(); clearTimeout(timer); observer.disconnect(); terminal.dispose(); };
-  }, [session, request, report]);
+  }, [session, request, report, sessionId]);
 
   return <div className="dn-fill">
     <div className="dn-row">

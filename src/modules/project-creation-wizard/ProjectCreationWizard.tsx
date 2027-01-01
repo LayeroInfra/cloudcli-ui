@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FolderPlus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { DeviceProjectForm } from '@/modules/workspace-devices';
 import ErrorBanner from '@/modules/project-creation-wizard/ErrorBanner';
 import StepConfiguration from '@/modules/project-creation-wizard/StepConfiguration';
 import StepReview from '@/modules/project-creation-wizard/StepReview';
@@ -31,6 +32,8 @@ export default function ProjectCreationWizard({
   onProjectCreated,
 }: ProjectCreationWizardProps) {
   const { t } = useTranslation();
+  // The chosen device remains explicit even when offline.
+  const [device, setDevice] = useState(() => localStorage.getItem('project.device') || '');
   const [step, setStep] = useState<WizardStep>(1);
   const [formState, setFormState] = useState<WizardFormState>(initialFormState);
   const [isCreating, setIsCreating] = useState(false);
@@ -152,7 +155,8 @@ export default function ProjectCreationWizard({
           </button>
         </div>
 
-        <WizardProgress step={step} />
+        {step === 1 && <DeviceProjectForm selected={device} select={setDevice} close={onClose} />}
+        {!device && <><WizardProgress step={step} />
 
         <div className="min-h-[300px] space-y-6 p-6">
           {error && <ErrorBanner message={error} />}
@@ -199,7 +203,7 @@ export default function ProjectCreationWizard({
           onBack={handleBack}
           onNext={handleNext}
           onCreate={handleCreate}
-        />
+        /></>}
       </div>
     </div>
   );

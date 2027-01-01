@@ -16,7 +16,7 @@ async function runClaude(run: DeviceRun, cwd: string, env: NodeJS.ProcessEnv, pr
   run.signal.throwIfAborted();
   const session = query({ prompt, options: {
     cwd, env: { ...env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', ENABLE_TOOL_SEARCH: 'false' },
-    tools: [], settingSources: [], persistSession: false, strictMcpConfig: true, abortController: controller,
+    tools: [], settingSources: [], persistSession: !!run.turn.session, resume: run.resume, strictMcpConfig: true, abortController: controller,
     allowedTools: deviceTools.map(t => 'mcp__layeromac__' + t.name),
     disallowedTools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'Agent', 'WebFetch'],
     mcpServers: { layeromac: config }, maxTurns: 60, model: 'sonnet', permissionMode: 'dontAsk',
@@ -27,6 +27,7 @@ async function runClaude(run: DeviceRun, cwd: string, env: NodeJS.ProcessEnv, pr
         !event.tools.includes('mcp__layeromac__mac_read')) {
         throw new Error('Claude не подключил инструменты Mac. Проверьте конфигурацию MCP.');
       }
+      if (event.type === 'system' && event.subtype === 'init') run.remember?.(event.session_id);
       if (event.type === 'result') {
         if (event.subtype !== 'success') throw new Error(event.errors.join(' ').slice(0, 700) || 'Claude не завершил задачу.');
         if (event.is_error) throw new Error(event.result.slice(0, 700));
@@ -45,7 +46,7 @@ async function runAntigravity(run: DeviceRun, cwd: string, env: NodeJS.ProcessEn
   const allowed = new Set(deviceTools.map(tool => 'run mcp_workspace_' + tool.name));
   const rpc = providerRpc({
     command: path.join(os.homedir(), '.local/bin/agy'), cwd, env, signal: run.signal,
-    args: ['acp', '--disable-telemetry', '--include-default-customizations=false', '--sandbox', '--log-file', path.join(cwd, 'acp.log')],
+    args: ['acp', '--disable-telemetry', '--include-default-customizations=false', '--sandbox', '--log-file', path.join(env.TMPDIR || cwd, 'acp.log')],
     async event(method, p) {
       if (method === 'session/request_permission') {
         const title = String((p.toolCall as { title?: string })?.title ?? '').toLowerCase();
@@ -60,7 +61,11 @@ async function runAntigravity(run: DeviceRun, cwd: string, env: NodeJS.ProcessEn
   });
   try {
     await rpc.call('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'layero', version: '1' } });
-    const { sessionId } = await rpc.call('session/new', { cwd, mcpServers: [{ name: 'workspace', ...config, env: [] }] });
+    const params = { cwd, mcpServers: [{ name: 'workspace', ...config, env: [] }] };
+    const sessionId = run.resume || String((await rpc.call('session/new', params)).sessionId);
+    if (run.resume) await rpc.call('session/resume', { ...params, sessionId });
+    run.remember?.(sessionId);
+    answer = '';
     const result = await rpc.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
     if (result.stopReason !== 'end_turn') throw new Error('Antigravity остановился: ' + result.stopReason);
     return answer;
@@ -70,10 +75,12 @@ async function runAntigravity(run: DeviceRun, cwd: string, env: NodeJS.ProcessEn
 /** Server entry injects this per-turn runner. Only project tools cross the WSS link, never provider credentials. */
 export async function runDeviceTurn(run: DeviceRun) {
   run.signal.throwIfAborted();
-  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-turn-'));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'ws-turn-'));
+  const cwd = run.turn.session ? path.join(os.homedir(), '.local/state/workspace-devices/sessions', run.turn.session) : temp;
+  if (cwd !== temp) await fs.mkdir(cwd, { recursive: true, mode: 0o700 });
   const env = {
     PATH: [path.dirname(process.execPath), path.join(os.homedir(), '.local/bin'), '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
-    HOME: os.homedir(), LANG: 'en_US.UTF-8', TMPDIR: cwd, SHELL: '/bin/bash',
+    HOME: os.homedir(), LANG: 'en_US.UTF-8', TMPDIR: temp, SHELL: '/bin/bash',
   };
   const codex = run.turn.provider === 'codex';
   try {
@@ -90,12 +97,12 @@ export async function runDeviceTurn(run: DeviceRun) {
     let answer: string;
     if (codex) answer = await runCodexDevice(run, cwd, env, prompt);
     else {
-      const bridge = await openMcpBridge(run, cwd);
+      const bridge = await openMcpBridge(run, temp);
       try {
         answer = await (run.turn.provider === 'claude' ? runClaude : runAntigravity)(run, cwd, env, prompt, bridge.config);
       } finally { bridge.close(); }
     }
     if (!answer.trim()) throw new Error('Агент не вернул ответ. Проверьте авторизацию на VM.');
     return answer;
-  } finally { await fs.rm(cwd, { force: true, recursive: true }); }
+  } finally { await fs.rm(temp, { force: true, recursive: true }); }
 }

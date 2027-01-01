@@ -136,6 +136,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       const sessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
       const projectPath = typeof data.cwd === 'string' ? data.cwd : undefined;
 
+      // Device sessions belong to their authenticated owner. Never register the SDK scratch directory as a VM project.
+      if (projectPath?.startsWith(path.join(os.homedir(), '.local/state/workspace-devices/sessions') + path.sep)) return null;
       if (!sessionId || !projectPath) {
         return null;
       }

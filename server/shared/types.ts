@@ -2033,6 +2033,7 @@ export type DeviceOperation = {
 
 /** Durable conversation entry for one device folder. A running turn is never automatically replayed after a restart. */
 export type DeviceTurn = {
+  session?: string;
   id: string;
   root: string;
   provider: 'claude' | 'codex' | 'antigravity';
@@ -2045,6 +2046,8 @@ export type DeviceTurn = {
 
 /** A provider may invoke tools only on the already selected device. The relay carries native Codex frames for this turn alone. */
 export type DeviceRun = {
+  resume?: string;
+  remember?: (id: string) => void;
   turn: DeviceTurn;
   history: string;
   signal: AbortSignal;

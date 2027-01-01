@@ -209,9 +209,11 @@ export const api = {
   devices: {
     list: () => get('/api/workspace/devices').then(readApiJson<WorkspaceDevice[]>),
     revoke: (id: string) => del(deviceUrl(id)).then(finishDeviceAction),
-    turns: (id: string, root: string) => get(deviceUrl(id) + '/turns' + query({ root })).then(readApiJson<MacTurn[]>),
-    submit: (id: string, root: string, provider: MacTurn['provider'], prompt: string) =>
-      post(deviceUrl(id) + '/turns', { root, provider, prompt }).then(readApiJson<MacTurn>),
+    organize: (id: string, input: Record<string, unknown>) =>
+      post(deviceUrl(id) + '/tree', input).then(readApiJson<{ id: string }>),
+    turns: (id: string, root: string, session?: string) => get(deviceUrl(id) + '/turns' + query({ root, session })).then(readApiJson<MacTurn[]>),
+    submit: (id: string, root: string, provider: MacTurn['provider'], prompt: string, session?: string) =>
+      post(deviceUrl(id) + '/turns', { root, provider, prompt, session }).then(readApiJson<MacTurn>),
     cancel: (id: string, turn: string) => del(deviceUrl(id) + '/turns/' + encodeURIComponent(turn)).then(finishDeviceAction),
     bind: (id: string, root: string): MacRequest => <T>(op: string, args = {}, signal?: AbortSignal) =>
       post(deviceUrl(id) + '/request', { op, root, args }, { signal }).then(readApiJson<T>),

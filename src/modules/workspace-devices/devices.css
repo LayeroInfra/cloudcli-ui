@@ -140,3 +140,4 @@ html[data-workspace-companion] .dn-workspace > div { padding-top: 25px; }
   .dn-scroll .dn-row button { gap: 4px; font-size: 12px; padding-inline: 6px; }
   .dn-scroll .dn-row button:has(svg:only-child) { padding-inline: 5px; }
 }
+.dn-project-tree:has([data-device-node]) + .dn-vm-empty { display: none; }

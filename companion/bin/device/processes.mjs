@@ -147,6 +147,18 @@ export class Processes {
   }
 
   async terminal(args, signal) {
+    if (args.sessionId) {
+      if (!/^[a-f0-9-]{36}$/.test(args.sessionId)) throw Error('Неверная сессия.');
+      this.shells ??= new Map();
+      for (const [key, child] of this.shells) if (child.term?.closed) this.shells.delete(key);
+      if (!this.shells.has(args.sessionId)) {
+        if (this.shells.size >= 12 || this.disposed || args.action !== 'open') throw Error('Закройте неиспользуемые терминалы.');
+        this.shells.set(args.sessionId, new Processes(this.project, this.approve, this.dataDir));
+      }
+      const child = this.shells.get(args.sessionId);
+      try { return await child.terminal({ ...args, sessionId: undefined }, signal); }
+      finally { if (!child.term && !child.opening) this.shells.delete(args.sessionId); }
+    }
     const size = (n, initial) => Number.isInteger(n) ? Math.min(300, Math.max(10, n)) : initial;
     const cols = size(args.cols, 90), rows = size(args.rows, 24);
     if (args.action === 'open' && (!this.term || this.term.closed)) {
@@ -217,6 +229,7 @@ export class Processes {
 
   dispose() {
     this.disposed = true;
+    for (const child of this.shells?.values() ?? []) child.dispose();
     this.closeTerminal();
     for (const item of this.items.values()) item.stop();
     for (const id of this.streams.keys()) this.end(id);

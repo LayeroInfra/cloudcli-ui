@@ -2202,7 +2202,10 @@ export type AgentProjectInstructionFile = {
 /** An opaque project grant made with the native folder picker. Paths stay on the Mac. */
 export type DeviceFolder = { id: string; name: string; mode: 'docker' | 'native' };
 /** A signed-in user's Mac, with the most recently confirmed grants available while it sleeps. */
-export type WorkspaceDevice = { id: string; name: string; roots: DeviceFolder[]; online: boolean; lastSeen: number; active: number };
+export type WorkspaceDevice = { tree?: DeviceNode[]; id: string; name: string; roots: DeviceFolder[]; online: boolean; lastSeen: number; active: number };
+ /** Sidebar item. Projects reference a grant and all descendants reference their project. */
+export type DeviceNode = { id: string; name: string; kind: 'project' | 'folder' | 'session'; parent: string;
+  root: string; directory?: string; provider?: MacTurn['provider']; state?: MacTurn['state'] };
 /** One agent turn in the shared history of a particular Mac folder. */
 export type MacTurn = {
   id: string; root: string; provider: 'claude' | 'codex' | 'antigravity'; created: number;
